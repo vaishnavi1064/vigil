@@ -27,6 +27,11 @@ What each piece is for, since these are the parts that get asked about:
 Submit with:
     docker compose --profile flink exec flink-jobmanager \\
         flink run -py /opt/vigil/scoring_job.py
+
+`--delivery-mode at_least_once` weakens all three links at once -- at-least-once
+checkpoints, a non-transactional sink, an uncommitted read -- and exists only for the
+pipeline-fault experiments, which need a crash that can duplicate output. Exactly-once is
+the default and the only mode any correctness claim in this repository is about.
 """
 
 from __future__ import annotations
@@ -184,6 +189,17 @@ class WindowedZScore(KeyedProcessFunction):
         )
 
 
+def exactly_once(args) -> bool:
+    """Whether this run makes the exactly-once claim.
+
+    At-least-once exists only so the pipeline-fault experiments can measure what duplicates
+    do to a detector (`vigil.delivery`); it is never the default. Each place the two modes
+    differ is an explicit branch on this, so the exactly-once path reads exactly as it did
+    before the toggle existed.
+    """
+    return args.delivery_mode == "exactly_once"
+
+
 def build_env(args) -> StreamExecutionEnvironment:
     config = Configuration()
     config.set_string("state.backend.type", "rocksdb")
@@ -194,7 +210,13 @@ def build_env(args) -> StreamExecutionEnvironment:
     env = StreamExecutionEnvironment.get_execution_environment(config)
     env.set_parallelism(args.parallelism)
 
-    env.enable_checkpointing(args.checkpoint_interval_ms, CheckpointingMode.EXACTLY_ONCE)
+    if exactly_once(args):
+        env.enable_checkpointing(args.checkpoint_interval_ms, CheckpointingMode.EXACTLY_ONCE)
+    else:
+        # Barriers are not aligned in this mode: an operator snapshots as soon as the first
+        # barrier arrives, so records that overtook it on another input are already in the
+        # snapshot and are replayed again on restore. That is the duplication being studied.
+        env.enable_checkpointing(args.checkpoint_interval_ms, CheckpointingMode.AT_LEAST_ONCE)
     checkpointing = env.get_checkpoint_config()
     # A checkpoint that overruns its budget is a symptom worth surfacing, not something to
     # let pile up: without a timeout a slow checkpoint blocks the next one indefinitely.
@@ -202,10 +224,12 @@ def build_env(args) -> StreamExecutionEnvironment:
     checkpointing.set_min_pause_between_checkpoints(args.checkpoint_interval_ms // 2)
     checkpointing.set_max_concurrent_checkpoints(1)
     checkpointing.set_tolerable_checkpoint_failure_number(3)
-    # Unaligned checkpoints trade a little state size for not waiting on backpressured
-    # barriers, which is what keeps checkpoints completing under exactly the load spikes
-    # the chaos and scale harnesses generate.
-    checkpointing.enable_unaligned_checkpoints()
+    if exactly_once(args):
+        # Unaligned checkpoints trade a little state size for not waiting on backpressured
+        # barriers, which is what keeps checkpoints completing under exactly the load spikes
+        # the chaos and scale harnesses generate. They exist only for exactly-once mode:
+        # at-least-once never waits on alignment in the first place.
+        checkpointing.enable_unaligned_checkpoints()
     checkpointing.enable_externalized_checkpoints(
         ExternalizedCheckpointCleanup.RETAIN_ON_CANCELLATION
     )
@@ -214,9 +238,10 @@ def build_env(args) -> StreamExecutionEnvironment:
 
 def main() -> None:
     args = parse_args()
+    log.info("delivery mode: %s", args.delivery_mode)
     env = build_env(args)
 
-    source = (
+    source_builder = (
         KafkaSource.builder()
         .set_bootstrap_servers(args.bootstrap)
         .set_topics(args.readings_topic)
@@ -227,11 +252,14 @@ def main() -> None:
             else KafkaOffsetsInitializer.latest()
         )
         .set_value_only_deserializer(SimpleStringSchema())
+    )
+    if exactly_once(args):
         # read_committed: the source must not see records from transactions that were never
         # committed, or the exactly-once chain is broken at its first link.
-        .set_property("isolation.level", "read_committed")
-        .build()
-    )
+        source_builder = source_builder.set_property("isolation.level", "read_committed")
+    else:
+        source_builder = source_builder.set_property("isolation.level", "read_uncommitted")
+    source = source_builder.build()
 
     watermarks = (
         WatermarkStrategy.for_bounded_out_of_orderness(Duration.of_millis(args.out_of_orderness_ms))
@@ -258,7 +286,7 @@ def main() -> None:
         .name("windowed-zscore")
     )
 
-    sink = (
+    sink_builder = (
         KafkaSink.builder()
         .set_bootstrap_servers(args.bootstrap)
         .set_record_serializer(
@@ -267,14 +295,22 @@ def main() -> None:
             .set_value_serialization_schema(SimpleStringSchema())
             .build()
         )
-        .set_delivery_guarantee(DeliveryGuarantee.EXACTLY_ONCE)
-        # The prefix must be stable across restarts: Kafka fences zombie producers by epoch,
-        # and it is this prefix that lets a restarted job reclaim and abort the transactions
-        # its previous incarnation left open rather than leaving consumers blocked on them.
-        .set_transactional_id_prefix(args.transactional_id_prefix)
-        .set_property("transaction.timeout.ms", str(args.transaction_timeout_ms))
-        .build()
     )
+    if exactly_once(args):
+        sink_builder = (
+            sink_builder.set_delivery_guarantee(DeliveryGuarantee.EXACTLY_ONCE)
+            # The prefix must be stable across restarts: Kafka fences zombie producers by
+            # epoch, and it is this prefix that lets a restarted job reclaim and abort the
+            # transactions its previous incarnation left open rather than leaving consumers
+            # blocked on them.
+            .set_transactional_id_prefix(args.transactional_id_prefix)
+            .set_property("transaction.timeout.ms", str(args.transaction_timeout_ms))
+        )
+    else:
+        # Flushed on checkpoint, never transactional: a record emitted after the last
+        # completed checkpoint is already visible downstream, and a restore emits it again.
+        sink_builder = sink_builder.set_delivery_guarantee(DeliveryGuarantee.AT_LEAST_ONCE)
+    sink = sink_builder.build()
 
     scores.sink_to(sink).name("window-scores")
     env.execute("vigil-scoring")
@@ -288,6 +324,13 @@ def parse_args():
         "--scores-topic", default=os.environ.get("SCORES_TOPIC", "detections.window_scores")
     )
     p.add_argument("--group", default="vigil-flink-scoring")
+    p.add_argument(
+        "--delivery-mode",
+        choices=("exactly_once", "at_least_once"),
+        default="exactly_once",
+        help="exactly_once is the platform's guarantee; at_least_once exists only for the "
+        "pipeline-fault experiments, which need a crash to be able to duplicate output",
+    )
     p.add_argument("--from-beginning", action="store_true", default=True)
     p.add_argument("--parallelism", type=int, default=int(os.environ.get("FLINK_PARALLELISM", "2")))
     p.add_argument("--window-ms", type=int, default=30_000)

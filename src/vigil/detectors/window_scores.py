@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from vigil.delivery import DeliveryMode, consumer_isolation
 from vigil.detectors.base import DetectorScore
 
 
@@ -57,3 +58,17 @@ def committed_only_consumer_config(bootstrap: str, group: str, from_beginning: b
         "isolation.level": "read_committed",
         "max.poll.interval.ms": 600_000,
     }
+
+
+def window_score_consumer_config(
+    bootstrap: str, group: str, from_beginning: bool, mode: DeliveryMode | str
+) -> dict:
+    """Consumer settings matching the delivery mode the job was run under.
+
+    Exactly-once is `committed_only_consumer_config` unchanged. At-least-once reads
+    uncommitted, because the pipeline-fault experiments want to see what the sink actually
+    wrote -- a reader that filtered anything would be measuring itself.
+    """
+    config = committed_only_consumer_config(bootstrap, group, from_beginning)
+    config["isolation.level"] = consumer_isolation(mode)
+    return config

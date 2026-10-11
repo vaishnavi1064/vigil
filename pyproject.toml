@@ -74,6 +74,7 @@ markers = [
     "integration: needs the docker compose stack running (deselect with -m 'not integration')",
     "slow: needs model weights or takes noticeably longer; still runs by default, deselect with -m 'not slow'",
     "soak: multi-hour run; never part of the default suite",
+    "crash: kills a Flink TaskManager and takes minutes; needs the flink profile up, skipped otherwise",
 ]
 addopts = "-q --strict-markers"
 timeout = 300
