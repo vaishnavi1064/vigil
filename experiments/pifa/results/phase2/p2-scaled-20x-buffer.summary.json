@@ -1,0 +1,39 @@
+{
+  "observations": 15120,
+  "distinct_readings": 14400,
+  "duplicate_deliveries": 720,
+  "readings_seen_more_than_once": 720,
+  "dispositions": {
+    "in": 14500,
+    "partial": 539,
+    "refire": 36,
+    "dropped": 45
+  },
+  "fault_dispositions": {
+    "stall": {
+      "in": 58,
+      "dropped": 2
+    },
+    "late": {
+      "in": 371,
+      "partial": 293,
+      "refire": 17,
+      "dropped": 39
+    },
+    "duplicate": {
+      "in": 449,
+      "dropped": 6,
+      "partial": 246,
+      "refire": 19
+    }
+  },
+  "faulted_never_observed": {},
+  "readings_sent": 15120,
+  "clean_readings": 14400,
+  "pipeline_duplicate_deliveries": 0,
+  "attempts_seen": [
+    0
+  ],
+  "duplicate_score_windows": 33,
+  "notes": []
+}

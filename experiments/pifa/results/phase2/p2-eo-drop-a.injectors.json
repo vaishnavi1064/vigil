@@ -1,0 +1,36 @@
+{
+  "seed": 20261011,
+  "injectors": [
+    {
+      "fault": "stall",
+      "duration_ms": 60000,
+      "rate": 0.0,
+      "scope": "source",
+      "episodes": [
+        [
+          "ar1-00",
+          1791760320000
+        ]
+      ]
+    },
+    {
+      "fault": "late",
+      "rate": 0.05,
+      "delay": {
+        "kind": "exponential",
+        "scale_ms": 9000,
+        "min_ms": 6000
+      }
+    },
+    {
+      "fault": "duplicate",
+      "rate": 0.05,
+      "gap": {
+        "kind": "uniform",
+        "scale_ms": 0.0,
+        "min_ms": 0,
+        "max_ms": 20000
+      }
+    }
+  ]
+}

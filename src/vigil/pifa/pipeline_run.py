@@ -1,0 +1,421 @@
+"""Stage 1: send a (possibly faulted) schedule through the real Kafka + Flink pipeline.
+
+One run is one schedule, one delivery mode, one late-data policy and zero or more
+TaskManager kills placed at points in the data's timeline. The run gets its own topics and
+its own job, replays the schedule at a fixed speed, and captures two things from the job's
+output: the per-reading observations (what the detector saw, `vigil.pifa.observe`) and the
+window scores (so duplicated and re-fired windows are counted where a downstream reader
+would see them).
+
+Nothing is decided here about what a fault "should" do. A late reading's fate, whether a
+kill produced duplicates, how long the outage lasted in event time -- all of it is read off
+the pipeline's own output afterwards. That is the point of putting the pipeline in the loop:
+the experiment measures the pipeline that exists, not a model of it.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+from collections import Counter
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from vigil.chaos.faults import FlinkTaskManagerKill, wait_until
+from vigil.delivery import DeliveryMode, consumer_isolation
+from vigil.ingest.publisher import PublishCounters, ReadingPublisher
+from vigil.pifa import flink_cluster
+from vigil.pifa.delivery_check import ScoreDuplicateTally
+from vigil.pifa.injectors import Emission, balanced_partitions, kafka_partition
+from vigil.pifa.kafka_topics import create_topics, delete_topics, partition_counts
+from vigil.pifa.observe import Observation, capture, write_observations
+from vigil.pifa.replay import ReplayStats, ScheduleReplayer
+
+log = logging.getLogger("vigil.pifa.pipeline_run")
+
+
+_FLOORS = {
+    "idle_timeout_ms": 500,
+    "checkpoint_interval_ms": 500,
+    "watermark_interval_ms": 5,
+    "bundle_time_ms": 5,
+}
+
+
+@dataclass
+class PipelineRunConfig:
+    run_id: str
+    delivery_mode: DeliveryMode = DeliveryMode.EXACTLY_ONCE
+    late_policy: str = "buffer"
+    speedup: float = 20.0
+    checkpoint_interval_ms: int = 10_000
+    out_of_orderness_ms: int = 5_000
+    idle_timeout_ms: int = 30_000
+    parallelism: int = 2
+    # Offsets into the schedule's virtual timeline at which the TaskManager is killed.
+    kills_at_virtual_ms: list[int] = field(default_factory=list)
+    # Long enough for Flink's heartbeat timeout to notice, or the job never redeploys and the
+    # kill tests a container restart rather than checkpoint recovery (docs/CHAOS.md 2.1).
+    kill_hold_s: float = 60.0
+    recovery_budget_s: float = 180.0
+    drain_idle_s: float = 15.0
+    keep_topics: bool = False
+    # Spread channels over every partition explicitly (see injectors.balanced_partitions).
+    balanced_partitions: bool = True
+    # Scale the job's processing-time constants down by the replay speed (ADR-058).
+    time_scaled: bool = True
+
+    def _live_processing_time(self) -> dict[str, int]:
+        return {
+            "idle_timeout_ms": self.idle_timeout_ms,
+            "checkpoint_interval_ms": self.checkpoint_interval_ms,
+            # Flink's auto-watermark interval and PyFlink's bundle time, at their defaults.
+            "watermark_interval_ms": 200,
+            "bundle_time_ms": 1_000,
+        }
+
+    def processing_time_settings(self) -> dict[str, int]:
+        """The job's processing-time constants for this run.
+
+        At replay speed S every processing-time interval is S times longer in event time
+        than it would be live, so each is divided by S to keep its event-time meaning. None
+        can go arbitrarily low, so each has a floor: a checkpoint is a transaction commit,
+        and an idleness timeout shorter than a few bundles would declare a healthy partition
+        idle between them. Floors that bind are reported by `floored`, because past them the
+        scaling stops being faithful.
+        """
+        speed = self.speedup if self.time_scaled else 1.0
+        return {k: max(int(v / speed), _FLOORS[k]) for k, v in self._live_processing_time().items()}
+
+    def floored(self) -> list[str]:
+        if not self.time_scaled:
+            return []
+        effective = self.processing_time_settings()
+        return [
+            k
+            for k, v in self._live_processing_time().items()
+            if effective[k] > v / self.speedup + 1
+        ]
+
+    def job_args(self, readings: str, scores: str, observed: str) -> list[str]:
+        timing = self.processing_time_settings()
+        scaled = []
+        if self.time_scaled:
+            scaled = [
+                "--watermark-interval-ms",
+                str(timing["watermark_interval_ms"]),
+                "--bundle-time-ms",
+                str(timing["bundle_time_ms"]),
+            ]
+        return scaled + [
+            "--delivery-mode",
+            DeliveryMode(self.delivery_mode).value,
+            "--late-policy",
+            self.late_policy,
+            "--readings-topic",
+            readings,
+            "--scores-topic",
+            scores,
+            "--observed-topic",
+            observed,
+            "--group",
+            f"pifa-{self.run_id}",
+            "--transactional-id-prefix",
+            f"pifa-{self.run_id}",
+            "--checkpoint-interval-ms",
+            str(timing["checkpoint_interval_ms"]),
+            "--out-of-orderness-ms",
+            str(self.out_of_orderness_ms),
+            "--idle-timeout-ms",
+            str(timing["idle_timeout_ms"]),
+            "--parallelism",
+            str(self.parallelism),
+        ]
+
+
+@dataclass
+class KillRecord:
+    at_virtual_ms: int
+    injected_wall_ms: int
+    healed_wall_ms: int | None = None
+    recovered_wall_ms: int | None = None
+    unhealthy_samples: int = 0
+    samples: int = 0
+    notes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class PipelineRunResult:
+    run_id: str
+    delivery_mode: str
+    late_policy: str
+    job_id: str
+    topics: dict[str, str]
+    started_wall_ms: int
+    replay: ReplayStats
+    produced: int
+    delivered: int
+    kills: list[KillRecord]
+    observations: int
+    malformed_observations: int
+    observed_partitions: dict[int, int]
+    readings_partitions: dict[int, int]
+    score_records: int
+    score_windows: int
+    duplicate_score_windows: int
+    duplicate_score_windows_with_different_scores: int
+    checkpoints_completed: int
+    restores: int
+    notes: list[str] = field(default_factory=list)
+
+
+class _Crasher:
+    """Kills the TaskManager when the replay reaches each configured virtual offset.
+
+    Kills run on their own thread so the producer keeps sending through the outage -- the
+    source keeps producing while the processor is down, which is what makes the backlog and
+    the replay after recovery real.
+    """
+
+    def __init__(self, offsets: list[int], hold_s: float, budget_s: float) -> None:
+        self.pending = sorted(offsets)
+        self.hold_s = hold_s
+        self.budget_s = budget_s
+        self.records: list[KillRecord] = []
+        self._thread: threading.Thread | None = None
+
+    def on_progress(self, offset_ms: int) -> None:
+        if not self.pending or offset_ms < self.pending[0]:
+            return
+        if self._thread is not None and self._thread.is_alive():
+            return  # the previous kill is still recovering; the next waits for it
+        at = self.pending.pop(0)
+        self._thread = threading.Thread(target=self._kill, args=(at,), daemon=True)
+        self._thread.start()
+
+    def _kill(self, at: int) -> None:
+        fault = FlinkTaskManagerKill()
+        record = KillRecord(at_virtual_ms=at, injected_wall_ms=int(time.time() * 1000))
+        self.records.append(record)
+        try:
+            fault.inject()
+            deadline = time.perf_counter() + self.hold_s
+            while time.perf_counter() < deadline:
+                record.samples += 1
+                if not fault.healthy():
+                    record.unhealthy_samples += 1
+                time.sleep(1.0)
+            fault.heal()
+            record.healed_wall_ms = int(time.time() * 1000)
+            wait_until(fault.healthy, timeout_s=self.budget_s, poll_s=1.0)
+            record.recovered_wall_ms = int(time.time() * 1000)
+        except Exception as exc:  # noqa: BLE001 - recorded; the run reports it as untested
+            record.notes.append(f"kill at {at} ms failed: {exc}")
+            try:
+                fault.heal()
+            except Exception as heal_exc:  # noqa: BLE001
+                record.notes.append(f"heal failed: {heal_exc}")
+
+    def join(self) -> None:
+        if self._thread is not None:
+            self._thread.join()
+
+
+def _wait_for_drain(bootstrap: str, topic: str, idle_s: float, timeout_s: float = 900.0) -> None:
+    """Wait until the observed topic stops growing: the job has worked through its backlog."""
+    last = -1
+    stable_since = time.monotonic()
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        total = sum(partition_counts(bootstrap, topic, f"pifa-drain-{int(time.time())}").values())
+        if total != last:
+            last = total
+            stable_since = time.monotonic()
+        elif time.monotonic() - stable_since >= idle_s:
+            return
+        time.sleep(2.0)
+
+
+def _wait_for_checkpoint(jid: str, after: int, timeout_s: float = 120.0) -> int:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        state = flink_cluster.checkpoints(jid)
+        if state.completed > after:
+            return state.completed
+        time.sleep(1.0)
+    return after
+
+
+def run_through_pipeline(
+    schedule: list[Emission],
+    config: PipelineRunConfig,
+    *,
+    bootstrap: str,
+    partitions: int,
+    out_dir: Path,
+) -> tuple[PipelineRunResult, list[Observation]]:
+    if not flink_cluster.reachable():
+        raise flink_cluster.FlinkClusterError("Flink JobManager not reachable")
+    if flink_cluster.running_jobs():
+        raise flink_cluster.FlinkClusterError("a job is already running on the cluster")
+
+    topics = {kind: f"pifa.{config.run_id}.{kind}" for kind in ("readings", "scores", "observed")}
+    create_topics(bootstrap, list(topics.values()), partitions)
+    notes: list[str] = []
+    started = int(time.time() * 1000)
+    jid = flink_cluster.submit_job(
+        config.job_args(topics["readings"], topics["scores"], topics["observed"])
+    )
+    log.info("run %s: job %s", config.run_id, jid)
+    flink_cluster.wait_running(jid)
+
+    counters = PublishCounters()
+    publisher = ReadingPublisher(bootstrap, topics["readings"], counters=counters)
+    placement = (
+        balanced_partitions((e.channel for e in schedule), partitions)
+        if config.balanced_partitions
+        else None
+    )
+    crasher = _Crasher(config.kills_at_virtual_ms, config.kill_hold_s, config.recovery_budget_s)
+    replayer = ScheduleReplayer(
+        lambda e: publisher.publish(
+            e.reading(), partition=None if placement is None else placement[e.channel]
+        ),
+        speedup=config.speedup,
+        poll=lambda: publisher.poll(0),
+        on_progress=crasher.on_progress,
+    )
+    # The reader runs alongside the replay, so each observation is stamped with when it
+    # became readable downstream rather than when this process got round to reading it.
+    finished = threading.Event()
+    captured: dict = {}
+
+    def read_live() -> None:
+        captured["observations"], captured["malformed"] = capture(
+            bootstrap,
+            topics["observed"],
+            config.delivery_mode,
+            idle_s=config.drain_idle_s,
+            should_stop=finished.is_set,
+        )
+
+    reader = threading.Thread(target=read_live, daemon=True)
+    reader.start()
+    try:
+        stats = replayer.run(schedule)
+        publisher.flush(60)
+        if crasher.pending:
+            notes.append(f"kills never reached: {crasher.pending}")
+        crasher.join()
+        _wait_for_drain(bootstrap, topics["observed"], config.drain_idle_s)
+        if DeliveryMode(config.delivery_mode) is DeliveryMode.EXACTLY_ONCE:
+            # Observations become visible on the checkpoint that commits them.
+            before = flink_cluster.checkpoints(jid).completed
+            _wait_for_checkpoint(jid, before)
+            _wait_for_checkpoint(jid, before + 1)
+        finished.set()
+        reader.join()
+        observations, malformed = captured["observations"], captured["malformed"]
+        tally = _tally_scores(bootstrap, topics["scores"], config.delivery_mode)
+        state = flink_cluster.checkpoints(jid)
+        observed_partitions = partition_counts(bootstrap, topics["observed"], "pifa-count")
+        readings_partitions = partition_counts(bootstrap, topics["readings"], "pifa-count")
+    finally:
+        flink_cluster.cancel_job(jid)
+
+    for kill in crasher.records:
+        if kill.unhealthy_samples == 0:
+            notes.append(f"kill at {kill.at_virtual_ms} ms disrupted nothing observable")
+        if kill.recovered_wall_ms is None:
+            notes.append(f"kill at {kill.at_virtual_ms} ms: no recovery within budget")
+        notes.extend(kill.notes)
+    if stats.max_behind_ms > 1_000:
+        notes.append(
+            f"the producer fell {stats.max_behind_ms:.0f} ms behind schedule; send timing "
+            f"differs from the schedule by up to that much"
+        )
+    # Partition-scoped stalls rely on predicting where a channel's records land; check the
+    # prediction against what the broker actually holds, on every run.
+    predicted = Counter(
+        placement[e.channel] if placement else kafka_partition(e.channel, partitions)
+        for e in schedule
+    )
+    for name in config.floored():
+        notes.append(
+            f"{name} hit its floor at speed {config.speedup:g}; it is longer in event time "
+            f"than the live setting"
+        )
+    actual = {int(p): n for p, n in readings_partitions.items() if n}
+    if dict(predicted) != actual:
+        notes.append(f"partition mapping mismatch: predicted {dict(predicted)}, broker {actual}")
+
+    result = PipelineRunResult(
+        run_id=config.run_id,
+        delivery_mode=DeliveryMode(config.delivery_mode).value,
+        late_policy=config.late_policy,
+        job_id=jid,
+        topics=topics,
+        started_wall_ms=started,
+        replay=stats,
+        produced=counters.produced,
+        delivered=counters.delivered,
+        kills=crasher.records,
+        observations=len(observations),
+        malformed_observations=malformed,
+        observed_partitions=observed_partitions,
+        readings_partitions=readings_partitions,
+        score_records=tally.records,
+        score_windows=tally.distinct_windows,
+        duplicate_score_windows=tally.duplicate_windows,
+        duplicate_score_windows_with_different_scores=tally.duplicate_windows_with_different_scores,
+        checkpoints_completed=state.completed,
+        restores=state.restored,
+        notes=notes,
+    )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    write_observations(observations, out_dir / "observed.parquet")
+    (out_dir / "pipeline_run.json").write_text(
+        json.dumps(asdict(result) | {"config": _config_dict(config)}, indent=2), encoding="utf-8"
+    )
+    if not config.keep_topics:
+        delete_topics(bootstrap, list(topics.values()))
+    return result, observations
+
+
+def _config_dict(config: PipelineRunConfig) -> dict:
+    out = asdict(config)
+    out["delivery_mode"] = DeliveryMode(config.delivery_mode).value
+    out["effective_processing_time"] = config.processing_time_settings()
+    return out
+
+
+def _tally_scores(bootstrap: str, topic: str, mode: DeliveryMode | str) -> ScoreDuplicateTally:
+    from confluent_kafka import Consumer
+
+    tally = ScoreDuplicateTally()
+    consumer = Consumer(
+        {
+            "bootstrap.servers": bootstrap,
+            "group.id": f"pifa-scores-{int(time.time() * 1000)}",
+            "auto.offset.reset": "earliest",
+            "enable.auto.commit": False,
+            "isolation.level": consumer_isolation(mode),
+        }
+    )
+    consumer.subscribe([topic])
+    idle = 0
+    try:
+        while idle < 10:
+            messages = consumer.consume(num_messages=5_000, timeout=1.0)
+            if not messages:
+                idle += 1
+                continue
+            idle = 0
+            for m in messages:
+                if not m.error():
+                    tally.add(m.value())
+    finally:
+        consumer.close()
+    return tally

@@ -72,7 +72,10 @@ class ReadingPublisher:
             }
         )
 
-    def publish(self, reading: Reading) -> None:
+    def publish(self, reading: Reading, partition: int | None = None) -> None:
+        """`partition` overrides the keyed placement. Only the pipeline-fault replay uses it,
+        to spread a handful of channels over every partition rather than leave some empty."""
+        placement = {} if partition is None else {"partition": partition}
         while True:
             try:
                 self._producer.produce(
@@ -83,6 +86,7 @@ class ReadingPublisher:
                     # without parsing the payload.
                     timestamp=reading.event_ts_ms,
                     on_delivery=self.counters.on_delivery,
+                    **placement,
                 )
                 self.counters.produced += 1
                 return

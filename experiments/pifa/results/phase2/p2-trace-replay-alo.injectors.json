@@ -1,0 +1,11 @@
+{
+  "seed": 20261011,
+  "injectors": [
+    {
+      "fault": "trace",
+      "trace": "crash-at-least-once-1x",
+      "delivery_mode": "at_least_once",
+      "crashes_per_hour": 4.0
+    }
+  ]
+}

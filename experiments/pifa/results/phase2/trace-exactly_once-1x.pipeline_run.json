@@ -1,0 +1,85 @@
+{
+  "run_id": "trace-exactly_once-1x",
+  "delivery_mode": "exactly_once",
+  "late_policy": "buffer",
+  "job_id": "c72944763d04c07a9f17838dc6eda927",
+  "topics": {
+    "readings": "pifa.trace-exactly_once-1x.readings",
+    "scores": "pifa.trace-exactly_once-1x.scores",
+    "observed": "pifa.trace-exactly_once-1x.observed"
+  },
+  "started_wall_ms": 1791760715727,
+  "replay": {
+    "sent": 3840,
+    "duplicates_sent": 0,
+    "virtual_span_ms": 479000,
+    "wall_s": 479.0007087000413,
+    "speedup": 1.0,
+    "max_behind_ms": 9.234600001946092,
+    "delivered": 0,
+    "failed": 0
+  },
+  "produced": 3840,
+  "delivered": 3840,
+  "kills": [
+    {
+      "at_virtual_ms": 180000,
+      "injected_wall_ms": 1791760902103,
+      "healed_wall_ms": 1791760963440,
+      "recovered_wall_ms": 1791760978369,
+      "unhealthy_samples": 58,
+      "samples": 58,
+      "notes": []
+    }
+  ],
+  "observations": 3840,
+  "malformed_observations": 0,
+  "observed_partitions": {
+    "0": 553,
+    "1": 775,
+    "2": 720,
+    "3": 674,
+    "4": 650,
+    "5": 607
+  },
+  "readings_partitions": {
+    "0": 960,
+    "1": 960,
+    "2": 480,
+    "3": 480,
+    "4": 480,
+    "5": 480
+  },
+  "score_records": 336,
+  "score_windows": 336,
+  "duplicate_score_windows": 0,
+  "duplicate_score_windows_with_different_scores": 0,
+  "checkpoints_completed": 44,
+  "restores": 7,
+  "notes": [],
+  "config": {
+    "run_id": "trace-exactly_once-1x",
+    "delivery_mode": "exactly_once",
+    "late_policy": "buffer",
+    "speedup": 1.0,
+    "checkpoint_interval_ms": 10000,
+    "out_of_orderness_ms": 5000,
+    "idle_timeout_ms": 30000,
+    "parallelism": 2,
+    "kills_at_virtual_ms": [
+      180000
+    ],
+    "kill_hold_s": 60.0,
+    "recovery_budget_s": 180.0,
+    "drain_idle_s": 15.0,
+    "keep_topics": false,
+    "balanced_partitions": true,
+    "time_scaled": true,
+    "effective_processing_time": {
+      "idle_timeout_ms": 30000,
+      "checkpoint_interval_ms": 10000,
+      "watermark_interval_ms": 200,
+      "bundle_time_ms": 1000
+    }
+  }
+}

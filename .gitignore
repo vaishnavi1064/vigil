@@ -23,3 +23,7 @@ artifacts/
 
 # Labeled benchmark corpora: large, externally sourced, fetched by scripts/fetch_tsb_ad.py
 Datasets/
+
+# PIFA run directories: per-run Parquet captures, regenerable from config + seed.
+# Summaries worth keeping are copied into experiments/pifa/results/.
+experiments/pifa/runs/

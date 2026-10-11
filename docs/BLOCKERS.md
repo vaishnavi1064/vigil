@@ -6,7 +6,35 @@
 
 ## Open -- needs a human
 
-> **Actually open: B-5 and B-6.** B-3 and B-4 are answered and are kept here in place, with
+> **Actually open: B-5, B-6 and B-10.**
+
+### B-10. The Flink job's default late handling re-scores closed windows. Change the default?
+
+**What was found (PIFA Phase 2).** With late readings sent through the real job, its
+default `buffer` handling scored 8 already-scored windows a second time on a run with no
+crash, under exactly-once -- each second score taken on fewer points, so a different number
+for a window a consumer has already acted on. The mechanism is the job's timer bookkeeping:
+`next_window_timer` is cleared when a timer fires, so a late reading arriving before the
+next in-order one registers a timer at a boundary the watermark has passed, and Flink fires
+it on the next watermark. Reproduced deterministically on the job's own code by
+`tests/test_flink_late_policy.py`. It contradicts what `docs/CORRECTNESS.md` section 3 said
+about late data, which has been scoped to the Python windower. ADR-059.
+
+**The options.**
+
+1. **Make `drop` the default** -- Flink's window-operator semantics: a late reading joins
+   only windows the watermark has not closed and is dropped when it has none left. Matches
+   what CORRECTNESS.md claimed. Changes the platform's scores only when late data exists,
+   which on the measured in-order runs is never.
+2. **Make `side_output` the default** -- as 1, but fully late readings go to a side output a
+   correction path could use. Same scores as 1.
+3. **Keep `buffer`** and document the hazard. The experiments then measure the job as built,
+   hazard included, which is a legitimate "the pipeline lies" result in its own right.
+
+**Recommendation: 1 for the platform, with the experiments running both `buffer` and
+`drop` as separate pipeline configurations,** so the paper can report what the hazard
+costs. Not taken autonomously: it changes the platform's default behaviour, and the research
+prompt requires new behaviour behind flags. B-3 and B-4 are answered and are kept here in place, with
 > their resolution at the top of each entry and the reasoning that preceded it below it --
 > the history is what makes the answer checkable.
 
@@ -433,6 +461,9 @@ Recorded here rather than only in the docs that would flatter themselves by omit
 | G-17 | **The v6 runs cannot produce a clean v4-to-v6 delta on the context half.** The advisory (ablation) pass runs the v4 policy and scores +6.0% at 12 channels where v4 published +18.9% for the same policy on the same command. Two causes are confounded and this run separates neither: the verdict barrier now also waits for the second detector (ADR-051), so verdicts are taken later and the corroboration index holds different evidence when it is read; and the scenario is not bit-reproducible across runs because deploy timing is anchored to wall clock -- the same seed produced 50 shadow false pages here against v4's 53, and 30 artifact-driven against 35. The **ablation itself is unaffected**, because both of its passes are inside one run on byte-identical records, so the isolated contribution of cross-detector agreement stands. Separating the two would need a v4 re-run under the v6 barrier, which is a third pass nobody has run. | `docs/EVALUATION.md` section 3.12 |
 | G-18 | **The v6 ablation is byte-identical in its records and not quite in its evidence.** Off-path scoring is wall-clock asynchronous, so a window can land either side of a decision point even with the same records and the same barrier. At 24 channels the two passes agreed on the second detector's opinion for **144 of 145** decisions and differed on one (`abstained` 22 against 21); at 12 channels they were identical on all 76. One decision does not carry the 25.7-point difference the ablation measures, but an ablation described as identical should be identical, and this one is identical in records rather than in evidence. Making it exact would mean scoring the second detector synchronously, which ADR-017 forbids on the hot path and ADR-051 rejects for this reason. | `docs/EVALUATION.md` section 3.13 |
 | G-19 | **The run-to-run spread of an unchanged policy is about 8 points of false-positive reduction, and it was never measured until v6b.** The v6b advisory pass runs the v4 policy under v4's own timing -- no model, barrier untouched, 0 of 75 verdicts delayed -- and scores **+11.1%** where v4 published **+18.9%** on the same seed and the same command; at 24 channels it scores +12.7% against v4w's +3.6%. Deploy timing is anchored to wall clock, so window boundaries fall differently and the shadow pass records 77, 76, 77 episodes at 12 channels and 149, 147, 149 at 24. Three consequences: most of what G-17 records as a confound is this rather than the barrier; differences of a few points between separate runs in section 3.11 are inside the noise and should not be read as effects; and the within-run ablation is the only trustworthy unit in this document, which is now measured rather than argued. A seed sweep would bound this properly and has not been run. | `docs/EVALUATION.md` section 3.15 |
+| G-20 | **PIFA: replaying this pipeline's own crash onto another dataset is not built yet.** The producer-side trace replay models an *upstream* crash and was measured to differ from a real pipeline crash (141 idleness-induced drops against 0, ADR-060). The reader-level replay that models the pipeline's own crash is scheduled with the export layer (PIFA Phase 5). | ADR-060 |
+| G-21 | **PIFA: two runs of one schedule do not produce identical dispositions,** because the pipeline's scheduling is real (e.g. 20x scaled `buffer` vs `drop` differ partly by policy and partly by run). The run-to-run spread has not been bounded; conditions must be replicated before any difference between them is read as an effect, as G-19 found for the conditioning runs. | ADR-058 |
+| G-22 | **PIFA: Phase 2 ran on an unlabelled AR(1) fleet of 8 channels only,** at 8 readings/s. It verifies the fault plumbing, not any detection effect; at this load a recovered job catches up within one consume batch, so the recorded traces' catch-up of ~0 s is specific to the load they were recorded at. | `experiments/pifa/traces/` |
 | G-8 | The evaluation's deploy density is deliberately high (14 overlapping deploys over 900 s). It is a hard case, not a representative one. | `docs/EVALUATION.md` section 3.4 |
 | G-9 | The scale sweep's dip at 4 consumers is unexplained. Uneven partition assignment (2,2,1,1 over 6 partitions, with the drain ending when the slowest consumer finishes) predicts exactly that shape, but the harness records only the total, not the per-consumer spread, so it is a hypothesis. | `docs/SCALE.md` section 3 |
 | G-10 | NFR-5 asks for near-linear scaling and the measurement does not show it: 6 consumers buy 1.80x and efficiency falls to 30%. The plateau is at 3 consumers, half the partition count, so partitions are not what binds it. The likely cause -- broker and consumers sharing ten cores -- is named but not isolated. | `docs/SCALE.md` sections 2 and 3 |

@@ -1,0 +1,65 @@
+{
+  "run_id": "p2-eo-drop-a",
+  "delivery_mode": "exactly_once",
+  "late_policy": "drop",
+  "job_id": "32756c5925296850afd02427be309fa2",
+  "topics": {
+    "readings": "pifa.p2-eo-drop-a.readings",
+    "scores": "pifa.p2-eo-drop-a.scores",
+    "observed": "pifa.p2-eo-drop-a.observed"
+  },
+  "started_wall_ms": 1791759774135,
+  "replay": {
+    "sent": 15120,
+    "duplicates_sent": 720,
+    "virtual_span_ms": 1820530,
+    "wall_s": 91.0269862000132,
+    "speedup": 20.0,
+    "max_behind_ms": 8.636799990199506,
+    "delivered": 0,
+    "failed": 0
+  },
+  "produced": 15120,
+  "delivered": 15120,
+  "kills": [],
+  "observations": 15120,
+  "malformed_observations": 0,
+  "observed_partitions": {
+    "0": 2404,
+    "1": 2284,
+    "2": 3094,
+    "3": 2317,
+    "4": 2171,
+    "5": 2925
+  },
+  "readings_partitions": {
+    "0": 7557,
+    "1": 0,
+    "2": 0,
+    "3": 5681,
+    "4": 0,
+    "5": 1882
+  },
+  "score_records": 1389,
+  "score_windows": 1389,
+  "duplicate_score_windows": 0,
+  "duplicate_score_windows_with_different_scores": 0,
+  "checkpoints_completed": 15,
+  "restores": 0,
+  "notes": [],
+  "config": {
+    "run_id": "p2-eo-drop-a",
+    "delivery_mode": "exactly_once",
+    "late_policy": "drop",
+    "speedup": 20.0,
+    "checkpoint_interval_ms": 10000,
+    "out_of_orderness_ms": 5000,
+    "idle_timeout_ms": 30000,
+    "parallelism": 2,
+    "kills_at_virtual_ms": [],
+    "kill_hold_s": 60.0,
+    "recovery_budget_s": 180.0,
+    "drain_idle_s": 15.0,
+    "keep_topics": false
+  }
+}

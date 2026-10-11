@@ -31,12 +31,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from confluent_kafka import Consumer, KafkaError
-from confluent_kafka.admin import AdminClient, NewTopic
 
 from vigil.chaos.faults import FlinkTaskManagerKill, wait_until
 from vigil.delivery import DeliveryMode
 from vigil.detectors.window_scores import parse_window_score, window_score_consumer_config
 from vigil.pifa import flink_cluster
+from vigil.pifa.kafka_topics import create_topics, delete_topics
 
 log = logging.getLogger("vigil.pifa.delivery_check")
 
@@ -137,28 +137,6 @@ def _python() -> str:
         if candidate.exists():
             return str(candidate)
     return sys.executable
-
-
-def _create_topics(bootstrap: str, topics: list[str], partitions: int) -> None:
-    admin = AdminClient({"bootstrap.servers": bootstrap})
-    futures = admin.create_topics(
-        [NewTopic(t, num_partitions=partitions, replication_factor=1) for t in topics]
-    )
-    for future in futures.values():
-        try:
-            future.result()
-        except Exception as exc:  # noqa: BLE001
-            if "ALREADY_EXISTS" not in str(exc).upper():
-                raise
-
-
-def _delete_topics(bootstrap: str, topics: list[str]) -> None:
-    admin = AdminClient({"bootstrap.servers": bootstrap})
-    for future in admin.delete_topics(topics, operation_timeout=30).values():
-        try:
-            future.result()
-        except Exception as exc:  # noqa: BLE001 - leftover topics expire with retention
-            log.warning("could not delete topic: %s", exc)
 
 
 def _start_loadgen(topic: str, rate: float, duration_s: float, channels: int, seed: int):
@@ -279,7 +257,7 @@ def run_crash_check(
     readings_topic = f"pifa.crash.{mode.value}.{stamp}.readings"
     scores_topic = f"pifa.crash.{mode.value}.{stamp}.scores"
     notes: list[str] = []
-    _create_topics(bootstrap, [readings_topic, scores_topic], partitions)
+    create_topics(bootstrap, [readings_topic, scores_topic], partitions)
 
     jid = flink_cluster.submit_job(
         [
@@ -360,7 +338,7 @@ def run_crash_check(
     tally = _collect_scores(bootstrap, scores_topic, mode, drain_idle_s)
     flink_cluster.cancel_job(jid)
     if not keep_topics:
-        _delete_topics(bootstrap, [readings_topic, scores_topic])
+        delete_topics(bootstrap, [readings_topic, scores_topic])
 
     produced, delivered = _parse_loadgen(out)
     if unhealthy == 0:

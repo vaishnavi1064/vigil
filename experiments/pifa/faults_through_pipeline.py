@@ -1,0 +1,152 @@
+"""Inject faults into a clean stream, send it through the real pipeline, and audit the result.
+
+The Phase 2 check: faults made at the producer actually reach the detector's input through
+Kafka and Flink, and what the pipeline did with each faulted reading is recorded from its
+own output. Needs Kafka and the flink profile up, with no job running.
+
+    python experiments/pifa/faults_through_pipeline.py --late-rate 0.05 --dup-rate 0.05 \
+        --stall-s 60 --late-policy buffer
+    python experiments/pifa/faults_through_pipeline.py --delivery-mode at_least_once \
+        --kill-at-s 600
+
+Writes experiments/pifa/runs/<run_id>/ with faults.parquet, observed.parquet,
+pipeline_run.json and summary.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+import time
+from collections import Counter
+from dataclasses import asdict
+from pathlib import Path
+
+from vigil.delivery import DeliveryMode
+from vigil.pifa.datasets import anchor_now, ar1_fleet
+from vigil.pifa.delays import DelayDistribution
+from vigil.pifa.injectors import (
+    DuplicateInjector,
+    LateInjector,
+    StallInjector,
+    clean_schedule,
+    inject,
+)
+from vigil.pifa.observe import summarise
+from vigil.pifa.pipeline_run import PipelineRunConfig, run_through_pipeline
+from vigil.pifa.replay import write_ground_truth
+from vigil.pifa.traces import FaultTrace, TraceReplayInjector
+from vigil.settings import KafkaSettings
+
+RUNS = Path(__file__).resolve().parent / "runs"
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    p.add_argument(
+        "--delivery-mode", choices=[m.value for m in DeliveryMode], default="exactly_once"
+    )
+    p.add_argument("--late-policy", choices=("buffer", "drop", "side_output"), default="buffer")
+    p.add_argument("--channels", type=int, default=8)
+    p.add_argument("--minutes", type=float, default=30.0, help="event-time span of the stream")
+    p.add_argument("--interval-ms", type=int, default=1_000)
+    p.add_argument("--speedup", type=float, default=20.0)
+    p.add_argument("--late-rate", type=float, default=0.0)
+    p.add_argument("--late-min-ms", type=float, default=6_000)
+    p.add_argument("--late-mean-ms", type=float, default=15_000)
+    p.add_argument("--dup-rate", type=float, default=0.0)
+    p.add_argument("--dup-gap-max-ms", type=float, default=20_000)
+    p.add_argument("--stall-s", type=float, default=0.0, help="one stall on the first channel")
+    p.add_argument("--kill-at-s", type=float, action="append", default=[])
+    p.add_argument("--trace", type=Path, default=None, help="replay a recorded crash trace")
+    p.add_argument("--crashes-per-hour", type=float, default=2.0)
+    p.add_argument("--no-time-scaling", action="store_true")
+    p.add_argument("--checkpoint-interval-ms", type=int, default=10_000)
+    p.add_argument("--seed", type=int, default=20261011)
+    p.add_argument("--run-id", default=None)
+    p.add_argument("--keep-topics", action="store_true")
+    args = p.parse_args(argv)
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+
+    run_id = args.run_id or f"p2-{args.delivery_mode[:3]}-{args.late_policy}-{int(time.time())}"
+    out_dir = RUNS / run_id
+    points = int(args.minutes * 60_000 / args.interval_ms)
+    t0 = anchor_now()
+    readings = ar1_fleet(
+        channels=args.channels,
+        points=points,
+        interval_ms=args.interval_ms,
+        t0_ms=t0,
+        seed=args.seed,
+    )
+    injectors = []
+    if args.stall_s > 0:
+        start = t0 + points * args.interval_ms // 3
+        injectors.append(
+            StallInjector(duration_ms=int(args.stall_s * 1000), episodes=[("ar1-00", start)])
+        )
+    if args.late_rate > 0:
+        delay = DelayDistribution(
+            "exponential", scale_ms=args.late_mean_ms - args.late_min_ms, min_ms=args.late_min_ms
+        )
+        injectors.append(LateInjector(rate=args.late_rate, delay=delay))
+    if args.dup_rate > 0:
+        gap = DelayDistribution("uniform", min_ms=0, max_ms=args.dup_gap_max_ms)
+        injectors.append(DuplicateInjector(rate=args.dup_rate, gap=gap))
+    if args.trace is not None:
+        injectors.append(
+            TraceReplayInjector(FaultTrace.load(args.trace), crashes_per_hour=args.crashes_per_hour)
+        )
+    result = inject(clean_schedule(readings), injectors, seed=args.seed)
+    write_ground_truth(result, out_dir)
+
+    kafka = KafkaSettings.from_env()
+    config = PipelineRunConfig(
+        run_id=run_id,
+        delivery_mode=DeliveryMode(args.delivery_mode),
+        late_policy=args.late_policy,
+        speedup=args.speedup,
+        checkpoint_interval_ms=args.checkpoint_interval_ms,
+        kills_at_virtual_ms=[int(s * 1000) for s in args.kill_at_s],
+        time_scaled=not args.no_time_scaling,
+        keep_topics=args.keep_topics,
+    )
+    run, observations = run_through_pipeline(
+        result.schedule,
+        config,
+        bootstrap=kafka.bootstrap,
+        partitions=kafka.readings_partitions,
+        out_dir=out_dir,
+    )
+    summary = summarise(observations, result.faults)
+    injected_copies = Counter(
+        (f.channel, f.seq, f.event_ts_ms)
+        for f in result.faults
+        if f.fault in ("duplicate", "trace_duplicate")
+    )
+    seen = Counter(o.identity for o in observations)
+    # Copies beyond what the injector sent: duplication the pipeline produced by itself.
+    pipeline_duplicates = sum(
+        max(0, n - 1 - injected_copies.get(identity, 0)) for identity, n in seen.items()
+    )
+    out = asdict(summary) | {
+        "readings_sent": run.produced,
+        "clean_readings": len(readings),
+        "pipeline_duplicate_deliveries": pipeline_duplicates,
+        "attempts_seen": sorted({o.attempt for o in observations}),
+        "duplicate_score_windows": run.duplicate_score_windows,
+        "notes": run.notes,
+    }
+    (out_dir / "summary.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+    print(json.dumps(out, indent=2))
+    return 0 if not run.notes else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

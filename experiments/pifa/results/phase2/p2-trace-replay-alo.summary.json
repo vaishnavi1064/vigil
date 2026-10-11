@@ -1,0 +1,30 @@
+{
+  "observations": 14448,
+  "distinct_readings": 14400,
+  "duplicate_deliveries": 48,
+  "readings_seen_more_than_once": 48,
+  "dispositions": {
+    "in": 14238,
+    "dropped": 150,
+    "partial": 60
+  },
+  "fault_dispositions": {
+    "trace_duplicate": {
+      "in": 48
+    },
+    "trace_delay": {
+      "in": 1039,
+      "dropped": 141,
+      "partial": 60
+    }
+  },
+  "faulted_never_observed": {},
+  "readings_sent": 14448,
+  "clean_readings": 14400,
+  "pipeline_duplicate_deliveries": 0,
+  "attempts_seen": [
+    0
+  ],
+  "duplicate_score_windows": 0,
+  "notes": []
+}

@@ -45,7 +45,7 @@ import os
 from pyflink.common import Configuration, Duration, Types, WatermarkStrategy
 from pyflink.common.serialization import SimpleStringSchema
 from pyflink.common.watermark_strategy import TimestampAssigner
-from pyflink.datastream import RuntimeContext, StreamExecutionEnvironment
+from pyflink.datastream import OutputTag, RuntimeContext, StreamExecutionEnvironment
 from pyflink.datastream.checkpoint_config import CheckpointingMode, ExternalizedCheckpointCleanup
 from pyflink.datastream.connectors.kafka import (
     DeliveryGuarantee,
@@ -86,14 +86,40 @@ class WindowedZScore(KeyedProcessFunction):
 
     State is a single value per channel rather than a buffer of readings: the estimator is
     incremental, so the job's state stays O(channels) instead of O(channels x window).
+
+    **Late readings.** `late_policy` decides what happens to a reading whose windows have
+    already been scored. `buffer` is the original behaviour and stays the default: every
+    reading joins the buffer, so a partly late one is counted in the windows that have not
+    fired yet. It has one hazard, recorded rather than fixed silently: a late reading that
+    arrives while no timer is pending registers a timer the watermark has already passed,
+    which fires on the next watermark and scores an already-scored window a second time.
+    `drop` and `side_output` follow Flink's own window-operator semantics instead -- a
+    reading joins only the windows the watermark has not closed, is dropped (or routed to the
+    side output) when it has none left, and never causes a closed window to fire.
+
+    **Observations.** With an `observed` output tag, every reading also produces a record of
+    what the operator knew when it arrived: processing time, watermark, what the windows did
+    with it, and which restart attempt this is. That is the pipeline-fault experiments' view
+    of the detector's input (`vigil.pifa.observe`); without the tag nothing extra is emitted.
     """
 
-    def __init__(self, window_ms: int, slide_ms: int, decay: float, warmup: int, min_points: int):
+    def __init__(
+        self,
+        window_ms: int,
+        slide_ms: int,
+        decay: float,
+        warmup: int,
+        min_points: int,
+        late_policy: str = "buffer",
+        observed=None,
+    ):
         self.window_ms = window_ms
         self.slide_ms = slide_ms
         self.decay = decay
         self.warmup = warmup
         self.min_points = min_points
+        self.late_policy = late_policy
+        self.observed = observed
 
     def open(self, runtime_context: RuntimeContext):
         # One entry per channel, held for the life of the job. This is exactly the state
@@ -107,6 +133,29 @@ class WindowedZScore(KeyedProcessFunction):
         self.next_timer = runtime_context.get_state(
             ValueStateDescriptor("next_window_timer", Types.LONG())
         )
+        # The end of the latest window this channel has scored. Read only to classify a late
+        # reading and to keep the window-operator policies from firing a closed window.
+        self.last_fired = runtime_context.get_state(
+            ValueStateDescriptor("last_fired_window_end", Types.LONG())
+        )
+        self.attempt = runtime_context.get_attempt_number()
+        self.subtask = runtime_context.get_index_of_this_subtask()
+
+    def _reach(self, event_ts: int, closed_through) -> str:
+        """Whether the windows containing `event_ts` are all open, some, or none.
+
+        A reading belongs to the windows ending in (event_ts, event_ts + window], on the
+        slide grid. Those ending at or before `closed_through` are already scored.
+        """
+        if closed_through is None:
+            return "in"
+        first_end = ((event_ts // self.slide_ms) + 1) * self.slide_ms
+        last_end = ((event_ts + self.window_ms) // self.slide_ms) * self.slide_ms
+        if last_end <= closed_through:
+            return "dropped"
+        if first_end <= closed_through:
+            return "partial"
+        return "in"
 
     def process_element(self, value, ctx: KeyedProcessFunction.Context):
         try:
@@ -116,23 +165,73 @@ class WindowedZScore(KeyedProcessFunction):
         except (ValueError, KeyError, TypeError):
             return
 
-        buffer = self.buffer.value() or []
-        buffer.append((event_ts, reading))
-        self.buffer.update(buffer)
-
-        # One timer per window boundary. Registering on the event-time timer service rather
-        # than a wall clock is what makes the job's output identical on a replay of historic
-        # data and on a live stream.
         boundary = ((event_ts // self.slide_ms) + 1) * self.slide_ms
-        pending = self.next_timer.value()
-        if pending is None or boundary > pending:
-            ctx.timer_service().register_event_time_timer(boundary)
-            self.next_timer.update(boundary)
+        watermark = ctx.timer_service().current_watermark()
+        last_fired = self.last_fired.value()
 
-        yield from ()
+        if self.late_policy == "buffer":
+            disposition = self._reach(event_ts, last_fired)
+            buffer = self.buffer.value() or []
+            buffer.append((event_ts, reading))
+            self.buffer.update(buffer)
+
+            # One timer per window boundary. Registering on the event-time timer service
+            # rather than a wall clock is what makes the job's output identical on a replay
+            # of historic data and on a live stream.
+            pending = self.next_timer.value()
+            if pending is None or boundary > pending:
+                ctx.timer_service().register_event_time_timer(boundary)
+                self.next_timer.update(boundary)
+                if last_fired is not None and boundary <= last_fired:
+                    # A timer the watermark has already passed: it fires on the next one and
+                    # scores this boundary's window again.
+                    disposition = "refire"
+        else:
+            closed_through = watermark if last_fired is None else max(watermark, last_fired)
+            disposition = self._reach(event_ts, closed_through)
+            if disposition == "dropped":
+                if self.late_policy == "side_output":
+                    disposition = "side"
+            else:
+                buffer = self.buffer.value() or []
+                buffer.append((event_ts, reading))
+                self.buffer.update(buffer)
+                # The earliest window this reading can still join -- never a closed one, so
+                # nothing here can make a scored window fire again.
+                first_open = max(boundary, (closed_through // self.slide_ms + 1) * self.slide_ms)
+                pending = self.next_timer.value()
+                if pending is None or first_open != pending:
+                    ctx.timer_service().register_event_time_timer(first_open)
+                if pending is None or first_open > pending:
+                    self.next_timer.update(first_open)
+
+        if self.observed is None:
+            yield from ()
+            return
+        yield (
+            self.observed,
+            json.dumps(
+                {
+                    "channel": ctx.get_current_key(),
+                    "seq": int(record.get("seq", -1)),
+                    "ts": event_ts,
+                    "value": reading,
+                    "op_ms": ctx.timer_service().current_processing_time(),
+                    "wm": watermark,
+                    "disp": disposition,
+                    "behind_wm": event_ts <= watermark,
+                    "attempt": self.attempt,
+                    "sub": self.subtask,
+                },
+                separators=(",", ":"),
+            ),
+        )
 
     def on_timer(self, timestamp: int, ctx: KeyedProcessFunction.OnTimerContext):
         channel = ctx.get_current_key()
+        last_fired = self.last_fired.value()
+        if last_fired is None or timestamp > last_fired:
+            self.last_fired.update(timestamp)
         buffer = self.buffer.value() or []
         window_start = timestamp - self.window_ms
         window = [(ts, v) for ts, v in buffer if window_start <= ts < timestamp]
@@ -206,9 +305,19 @@ def build_env(args) -> StreamExecutionEnvironment:
     config.set_string("state.backend.incremental", "true")
     config.set_string("execution.checkpointing.dir", args.checkpoint_dir)
     config.set_string("execution.checkpointing.savepoint-dir", args.savepoint_dir)
+    # Unset by default, so a normal submission runs on Flink's own defaults. The
+    # pipeline-fault experiments replay data faster than real time and scale these down with
+    # the replay speed, so that measured in event time the job is configured like the live
+    # one (see vigil.pifa.pipeline_run).
+    if args.bundle_time_ms is not None:
+        config.set_string("python.fn-execution.bundle.time", str(args.bundle_time_ms))
+    if args.bundle_size is not None:
+        config.set_string("python.fn-execution.bundle.size", str(args.bundle_size))
 
     env = StreamExecutionEnvironment.get_execution_environment(config)
     env.set_parallelism(args.parallelism)
+    if args.watermark_interval_ms is not None:
+        env.get_config().set_auto_watermark_interval(args.watermark_interval_ms)
 
     if exactly_once(args):
         env.enable_checkpointing(args.checkpoint_interval_ms, CheckpointingMode.EXACTLY_ONCE)
@@ -271,6 +380,7 @@ def main() -> None:
 
     readings = env.from_source(source, watermarks, "readings")
 
+    observed = OutputTag("observed", Types.STRING()) if args.observed_topic else None
     scores = (
         readings.key_by(lambda value: json.loads(value)["channel"], key_type=Types.STRING())
         .process(
@@ -280,18 +390,33 @@ def main() -> None:
                 decay=args.decay,
                 warmup=args.warmup_samples,
                 min_points=args.min_points,
+                late_policy=args.late_policy,
+                observed=observed,
             ),
             output_type=Types.STRING(),
         )
         .name("windowed-zscore")
     )
 
+    scores.sink_to(kafka_sink(args, args.scores_topic, args.transactional_id_prefix)).name(
+        "window-scores"
+    )
+    if observed is not None:
+        # Same guarantee as the scores: under exactly-once an observation is visible only if
+        # the state change it describes was committed, so the two cannot disagree.
+        scores.get_side_output(observed).sink_to(
+            kafka_sink(args, args.observed_topic, f"{args.transactional_id_prefix}-observed")
+        ).name("observed-readings")
+    env.execute("vigil-scoring")
+
+
+def kafka_sink(args, topic: str, transactional_id_prefix: str) -> KafkaSink:
     sink_builder = (
         KafkaSink.builder()
         .set_bootstrap_servers(args.bootstrap)
         .set_record_serializer(
             KafkaRecordSerializationSchema.builder()
-            .set_topic(args.scores_topic)
+            .set_topic(topic)
             .set_value_serialization_schema(SimpleStringSchema())
             .build()
         )
@@ -303,17 +428,14 @@ def main() -> None:
             # epoch, and it is this prefix that lets a restarted job reclaim and abort the
             # transactions its previous incarnation left open rather than leaving consumers
             # blocked on them.
-            .set_transactional_id_prefix(args.transactional_id_prefix)
+            .set_transactional_id_prefix(transactional_id_prefix)
             .set_property("transaction.timeout.ms", str(args.transaction_timeout_ms))
         )
     else:
         # Flushed on checkpoint, never transactional: a record emitted after the last
         # completed checkpoint is already visible downstream, and a restore emits it again.
         sink_builder = sink_builder.set_delivery_guarantee(DeliveryGuarantee.AT_LEAST_ONCE)
-    sink = sink_builder.build()
-
-    scores.sink_to(sink).name("window-scores")
-    env.execute("vigil-scoring")
+    return sink_builder.build()
 
 
 def parse_args():
@@ -331,12 +453,28 @@ def parse_args():
         help="exactly_once is the platform's guarantee; at_least_once exists only for the "
         "pipeline-fault experiments, which need a crash to be able to duplicate output",
     )
+    p.add_argument(
+        "--late-policy",
+        choices=("buffer", "drop", "side_output"),
+        default="buffer",
+        help="buffer keeps the original behaviour; drop and side_output never fire a window "
+        "the watermark has closed (see WindowedZScore)",
+    )
+    p.add_argument(
+        "--observed-topic",
+        default=None,
+        help="emit one observation per reading to this topic, for the pipeline-fault "
+        "experiments; off by default",
+    )
     p.add_argument("--from-beginning", action="store_true", default=True)
     p.add_argument("--parallelism", type=int, default=int(os.environ.get("FLINK_PARALLELISM", "2")))
     p.add_argument("--window-ms", type=int, default=30_000)
     p.add_argument("--slide-ms", type=int, default=10_000)
     p.add_argument("--out-of-orderness-ms", type=int, default=5_000)
     p.add_argument("--idle-timeout-ms", type=int, default=30_000)
+    p.add_argument("--watermark-interval-ms", type=int, default=None)
+    p.add_argument("--bundle-time-ms", type=int, default=None)
+    p.add_argument("--bundle-size", type=int, default=None)
     p.add_argument("--min-points", type=int, default=8)
     p.add_argument("--warmup-samples", type=int, default=120)
     p.add_argument("--decay", type=float, default=0.995)

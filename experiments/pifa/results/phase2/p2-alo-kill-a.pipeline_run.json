@@ -1,0 +1,77 @@
+{
+  "run_id": "p2-alo-kill-a",
+  "delivery_mode": "at_least_once",
+  "late_policy": "buffer",
+  "job_id": "3e1739a96995f6f0e34202994f46509f",
+  "topics": {
+    "readings": "pifa.p2-alo-kill-a.readings",
+    "scores": "pifa.p2-alo-kill-a.scores",
+    "observed": "pifa.p2-alo-kill-a.observed"
+  },
+  "started_wall_ms": 1791759939158,
+  "replay": {
+    "sent": 14400,
+    "duplicates_sent": 0,
+    "virtual_span_ms": 1799000,
+    "wall_s": 89.95040400000289,
+    "speedup": 20.0,
+    "max_behind_ms": 11.939500109292567,
+    "delivered": 0,
+    "failed": 0
+  },
+  "produced": 14400,
+  "delivered": 14400,
+  "kills": [
+    {
+      "at_virtual_ms": 600000,
+      "injected_wall_ms": 1791759975208,
+      "healed_wall_ms": 1791760036904,
+      "recovered_wall_ms": 1791760053730,
+      "unhealthy_samples": 57,
+      "samples": 57,
+      "notes": []
+    }
+  ],
+  "observations": 14976,
+  "malformed_observations": 0,
+  "observed_partitions": {
+    "0": 1341,
+    "1": 2404,
+    "2": 3579,
+    "3": 3256,
+    "4": 2571,
+    "5": 1825
+  },
+  "readings_partitions": {
+    "0": 7200,
+    "1": 0,
+    "2": 0,
+    "3": 5400,
+    "4": 0,
+    "5": 1800
+  },
+  "score_records": 1792,
+  "score_windows": 1392,
+  "duplicate_score_windows": 400,
+  "duplicate_score_windows_with_different_scores": 40,
+  "checkpoints_completed": 8,
+  "restores": 7,
+  "notes": [],
+  "config": {
+    "run_id": "p2-alo-kill-a",
+    "delivery_mode": "at_least_once",
+    "late_policy": "buffer",
+    "speedup": 20.0,
+    "checkpoint_interval_ms": 10000,
+    "out_of_orderness_ms": 5000,
+    "idle_timeout_ms": 30000,
+    "parallelism": 2,
+    "kills_at_virtual_ms": [
+      600000
+    ],
+    "kill_hold_s": 60.0,
+    "recovery_budget_s": 180.0,
+    "drain_idle_s": 15.0,
+    "keep_topics": false
+  }
+}

@@ -79,6 +79,18 @@ handed to Flink and the two compared directly (section 3a).
 Measured on the Phase 1 gate run (252,000 readings, 7 minutes): **0 late readings, 0 thin
 windows dropped, 360 windows emitted.**
 
+**Scoped on 2026-10-11: the paragraph above describes the Python windower, not the Flink
+job.** The pipeline-fault experiments sent deliberately late readings through the Flink job
+and found that its default handling differs in two ways (ADR-059). A partly late reading is
+counted in the windows that have not fired yet, rather than dropped. And a late reading that
+arrives while no timer is pending registers one the watermark has already passed, so a
+window that was already scored is **scored a second time** on whatever is still buffered and
+folded into the reference again: 8 such windows on a 14,400-reading run with no crash, under
+exactly-once. The parity measurement in section 3a was on in-order data and could not see
+this. The job's original behaviour is unchanged and still the default; `--late-policy drop`
+or `side_output` follows Flink's window-operator semantics and never fires a closed window.
+Whether the default should change is open as B-10.
+
 ---
 
 ## 3a. The Flink job, and what it changes

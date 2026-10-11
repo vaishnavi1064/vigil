@@ -1,0 +1,65 @@
+{
+  "run_id": "p2-eo-buffer-a",
+  "delivery_mode": "exactly_once",
+  "late_policy": "buffer",
+  "job_id": "66552a4f25a20892e06d1773fbc2307d",
+  "topics": {
+    "readings": "pifa.p2-eo-buffer-a.readings",
+    "scores": "pifa.p2-eo-buffer-a.scores",
+    "observed": "pifa.p2-eo-buffer-a.observed"
+  },
+  "started_wall_ms": 1791759561889,
+  "replay": {
+    "sent": 15120,
+    "duplicates_sent": 720,
+    "virtual_span_ms": 1820530,
+    "wall_s": 91.026746599935,
+    "speedup": 20.0,
+    "max_behind_ms": 13.887999928556383,
+    "delivered": 0,
+    "failed": 0
+  },
+  "produced": 15120,
+  "delivered": 15120,
+  "kills": [],
+  "observations": 15120,
+  "malformed_observations": 0,
+  "observed_partitions": {
+    "0": 3521,
+    "1": 1561,
+    "2": 1892,
+    "3": 2457,
+    "4": 2948,
+    "5": 2815
+  },
+  "readings_partitions": {
+    "0": 7557,
+    "1": 0,
+    "2": 0,
+    "3": 5681,
+    "4": 0,
+    "5": 1882
+  },
+  "score_records": 1400,
+  "score_windows": 1392,
+  "duplicate_score_windows": 8,
+  "duplicate_score_windows_with_different_scores": 8,
+  "checkpoints_completed": 15,
+  "restores": 0,
+  "notes": [],
+  "config": {
+    "run_id": "p2-eo-buffer-a",
+    "delivery_mode": "exactly_once",
+    "late_policy": "buffer",
+    "speedup": 20.0,
+    "checkpoint_interval_ms": 10000,
+    "out_of_orderness_ms": 5000,
+    "idle_timeout_ms": 30000,
+    "parallelism": 2,
+    "kills_at_virtual_ms": [],
+    "kill_hold_s": 60.0,
+    "recovery_budget_s": 180.0,
+    "drain_idle_s": 15.0,
+    "keep_topics": false
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "observations": 3872,
+  "distinct_readings": 3840,
+  "duplicate_deliveries": 32,
+  "readings_seen_more_than_once": 32,
+  "dispositions": {
+    "in": 3872
+  },
+  "fault_dispositions": {},
+  "faulted_never_observed": {},
+  "readings_sent": 3840,
+  "clean_readings": 3840,
+  "pipeline_duplicate_deliveries": 32,
+  "attempts_seen": [
+    0,
+    8
+  ],
+  "duplicate_score_windows": 8,
+  "notes": []
+}

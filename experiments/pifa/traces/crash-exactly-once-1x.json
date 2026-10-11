@@ -1,0 +1,21 @@
+{
+  "name": "crash-exactly-once-1x",
+  "source_run": "trace-exactly_once-1x",
+  "delivery_mode": "exactly_once",
+  "speedup": 1.0,
+  "interval_ms": 1000,
+  "channels": 8,
+  "checkpoint_interval_ms": 10000,
+  "crashes": [
+    {
+      "outage_ms": 93197,
+      "replay_span_ms": 0,
+      "replayed_readings": 0,
+      "catchup_ms": 0,
+      "steady_latency_ms": -408
+    }
+  ],
+  "notes": [
+    "steady_latency_ms is relative to the first delivered reading: the run predates recording the replay's send origin"
+  ]
+}

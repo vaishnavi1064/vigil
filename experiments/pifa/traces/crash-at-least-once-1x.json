@@ -1,0 +1,21 @@
+{
+  "name": "crash-at-least-once-1x",
+  "source_run": "trace-at_least_once-1x",
+  "delivery_mode": "at_least_once",
+  "speedup": 1.0,
+  "interval_ms": 1000,
+  "channels": 8,
+  "checkpoint_interval_ms": 10000,
+  "crashes": [
+    {
+      "outage_ms": 77737,
+      "replay_span_ms": 3000,
+      "replayed_readings": 32,
+      "catchup_ms": 0,
+      "steady_latency_ms": 99
+    }
+  ],
+  "notes": [
+    "steady_latency_ms is relative to the first delivered reading: the run predates recording the replay's send origin"
+  ]
+}
