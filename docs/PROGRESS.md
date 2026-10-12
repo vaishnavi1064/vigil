@@ -12,6 +12,75 @@ eval ran on Northeastern Explorer, one V100-SXM2-32GB, because a 7B adapter does
 
 ---
 
+## 0. Resume here: the PIFA pilot, paused 2026-10-12 for a drive move
+
+Branch `pifa`. Code state: `d0f8241` (fresh TaskManager per run, empty captures fail, resume
+never skips an empty run -- ADR-075). Phase 11 part 1 is committed; the pilot has not produced
+a result; B-9 checkpoint 2 has not been reached.
+
+**Exactly where things stand**
+
+- Pilot Stage 1: **0 of 35 runs done** under the current protocol (`run_matrix.py plan` says
+  "0 already done"). `experiments/pifa/runs/pilot/` is empty.
+- The first attempt's nine run directories are in `experiments/pifa/runs/_discarded/pilot-attempt-1/`
+  (gitignored), with a `NOTE.md` giving each one's status: the empty repeat-1 reference (0 of
+  52,874 sends observed, 16 restores), the interrupted `u10-clean-eo-r1` (no `run_meta.json`),
+  and the seven repeat-0 runs -- complete (every send observed, no restores) but made before
+  ADR-075 on a TaskManager that leaked more with each job, so discarded to keep all five
+  repeats on one protocol (G-24). Moving those seven back into `runs/pilot/` would make resume
+  skip them.
+- Nothing scored, calibrated or analysed for the pilot. The equivalence matrix (B-12) has not
+  started.
+- The 16 older directories at the top of `experiments/pifa/runs/` (`b10-*`, `p2-*`, `p3-*`,
+  `p4-*`, `trace-*`) predate `run_meta.json`; their summaries are committed under
+  `experiments/pifa/results/`, and no matrix reads them. Left in place.
+- Docker Desktop had already exited when the pause was requested, so the containers are stopped
+  but not removed: `docker compose --profile flink down` could not run without the daemon.
+
+**Once, after moving the repository to its new location**
+
+1. Re-point both editable installs; their `.pth` files name `E:\newp\src`, and if that copy still
+   exists they would import it silently. From the new repo root:
+   `.venv/Scripts/python.exe -m pip install -e . --no-deps` and
+   `.venv-bench/Scripts/python.exe -m pip install -e . --no-deps`; then check that
+   `.venv/Scripts/python.exe -c "import vigil; print(vigil.__file__)"` prints the new path.
+2. Start Docker Desktop, then `docker compose --profile flink down` and
+   `docker compose --profile flink up -d`. The compose project name is pinned (`name: vigil`), so
+   the old containers are found from the new location.
+3. `.venv/Scripts/python.exe -m pytest -p no:warnings` with the stack up. Last green full run:
+   971 passed, 2 skipped, after the TaskManager change; the resume check was added after Docker
+   Desktop exited and was verified by the unit suite only (895 passed).
+
+**Resume** (repo root, clean tree -- Stage 1 refuses uncommitted changes to tracked files):
+
+1. `.venv/Scripts/python.exe experiments/pifa/run_matrix.py plan experiments/pifa/configs/pilot.yaml`
+   -- expect "35 Stage-1 runs ... 0 already done".
+2. `.venv/Scripts/python.exe experiments/pifa/run_matrix.py stage1 experiments/pifa/configs/pilot.yaml`
+   -- about 2.5 h: 25 pipeline runs at about 345 s plus a 5 s TaskManager restart each, 10 derived
+   in seconds. Re-run the same command after any interruption; a failed run raises
+   `PipelineRunIncomplete`, writes no `run_meta.json`, and is redone. Keep the machine otherwise
+   idle: CPU load changes the pipeline's scheduling, which the repeats are measuring.
+3. Score: `.venv/Scripts/python.exe experiments/pifa/run_matrix.py score experiments/pifa/configs/pilot.yaml --detectors zscore zscore-point`,
+   then `.venv-bench/Scripts/python.exe experiments/pifa/run_matrix.py score experiments/pifa/configs/pilot.yaml --detectors chronos-bolt-tiny --device cuda`.
+4. `.venv/Scripts/python.exe experiments/pifa/run_matrix.py calibrate experiments/pifa/configs/pilot.yaml`,
+   then `... run_matrix.py analyze experiments/pifa/configs/pilot.yaml --figures`. In
+   `experiments/pifa/results/pilot/`, `effect.csv` answers "is the effect real" by the rule fixed
+   in EXPERIMENTS.md section 5, and `repeats.csv` is the B-11 variance.
+5. The equivalence check, about 6 h, mostly its 1x half: `run_matrix.py stage1`, `score` and
+   `calibrate` on `experiments/pifa/configs/equivalence.yaml`, then
+   `.venv/Scripts/python.exe experiments/pifa/equivalence_check.py experiments/pifa/configs/equivalence.yaml`.
+6. Stop at checkpoint 2 with the pilot's effect table, its variance and the equivalence verdict.
+
+**Known before resuming**: `crash-eo` keeps the clean run's window contents (ADR-066), so it can
+change detection delay but not which windows alert -- a null error effect there is expected by
+construction, not a finding. After checkpoint 2 (and 3): `full.yaml`, `multisensor.yaml`,
+`sync_to_explorer.sh` and the SLURM scripts, then Phases 12-13. `tests/test_lake.py` hangs on its
+Postgres connection until the 300 s timeout when the stack is down, rather than skipping
+(pre-existing). Line endings are mixed across tracked files (236 of 377 CRLF, from before PIFA);
+edits keep each file's own.
+
+---
+
 ## 1. Status board
 
 Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
@@ -61,7 +130,7 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
-| 2026-10-11 | (this commit) | **PIFA Phase 11: the first pilot attempt failed, silently, and is discarded.** The eighth consecutive job on one TaskManager never processed a record -- PyFlink's Beam runner leaks TaskManager direct memory per cancelled job until the Python harness cannot start -- and the runner exported the empty run as a success. Every pipeline run now starts on a fresh TaskManager (about 5 s), a run with fewer observations than sends or an unplanned restart raises before anything is exported, `run_meta.json` records the commit at a run's start, and resuming treats a run with zero delivered readings as not done (ADR-075, G-24). The pilot is to be re-run whole under this protocol. Integration suite: 971 passed after the TaskManager change with the stack up; the resume check was added after Docker Desktop had exited and is covered by unit tests (895 passed). |
+| 2026-10-11 | `d0f8241` | **PIFA Phase 11: the first pilot attempt failed, silently, and is discarded.** The eighth consecutive job on one TaskManager never processed a record -- PyFlink's Beam runner leaks TaskManager direct memory per cancelled job until the Python harness cannot start -- and the runner exported the empty run as a success. Every pipeline run now starts on a fresh TaskManager (about 5 s), a run with fewer observations than sends or an unplanned restart raises before anything is exported, `run_meta.json` records the commit at a run's start, and resuming treats a run with zero delivered readings as not done (ADR-075, G-24). The pilot is to be re-run whole under this protocol. Integration suite: 971 passed after the TaskManager change with the stack up; the resume check was added after Docker Desktop had exited and is covered by unit tests (895 passed). |
 | 2026-10-11 | `fde36d7` | **PIFA Phase 11, part 1: experiment matrices, the pilot and the equivalence check, configured before they run.** `vigil.pifa.matrix` expands one YAML file into Stage-1 conditions and numbered Stage-2 tasks; `experiments/pifa/run_matrix.py` runs plan, Stage 1, scoring, calibration and analysis, all resumable, refusing a changed config or a dirty tree (ADR-074). `configs/pilot.yaml`: ten Tuning series chosen by a rule, six conditions (clean and 5 % duplicates under both modes, and this pipeline's crash under both), 5 repeats, three detectors, seven mitigations; `clean-eo` is the noise floor, and the rule for calling an effect real is written into EXPERIMENTS.md before any pilot run exists. `configs/equivalence.yaml` and `equivalence_check.py`: the B-12 protocol with its open details fixed now (Welch TOST, one 1x threshold for both speeds). The floor comparison (`effect.csv`) is added to the metrics. No results yet. |
 | 2026-10-11 | `c22cf47` | **PIFA Phase 10: the metrics, and VUS-PR back as TSB-AD's own code.** `experiments/pifa/METRICS.md` defines, and `src/vigil/pifa/alerting.py`, `metrics.py`, `analysis.py` and `figures.py` implement: pipeline-induced false alarms and missed anomalies against the clean reference under the same detector, mitigation and threshold, misses split inside/outside faults; suppressed true anomalies; anomalies lost against `none`; version and incident flapping; CAAS retractions; time to first and to confirmed alert on the event-time frontier; point precision/recall, AUC-PR and VUS-PR; bootstrap intervals, paired sign-flip tests with Holm correction, across-repeat spread, and the Pareto front (ADR-073). VUS-PR is TSB-AD's code vendored from commit `ed74348e` and checked against the original: period estimate identical on all 870 TSB-AD-U series, VUS-PR identical on 60/60 cases, perfect detector exactly 1.0 (ADR-072, B-7; supersedes ADR-023 for this track). **The first end-to-end analysis found a defect**: score files written before Phase 7 had no decision times and silently produced no alerts for `none`; score files now carry a schema version in their resume hash, so a format change forces re-scoring. |
 | 2026-10-11 | `3f63b81` | **PIFA Phase 9: the duplicate-simulation harness.** Pure Python, no pipeline: Gaussian and AR(1) series, duplicates injected as scattered retries or replayed bursts at exact rates, the platform's own z-score on point-indexed windows; Monte Carlo over seeds for the reference's mean and spread, the null false-alarm rate, the spread of the mean-term statistic and the detection rate of 1, 2 and 4 sigma shifts (`src/vigil/pifa/analytic.py`, `experiments/pifa/analytic_check.py`). Tables and plots in `experiments/pifa/results/analytic/`, 30 trials per setting. It exists to check a bound once one is derived; nothing from it is written into the docs as a claim. Building it found one bug in itself: burst placement skipped overlapping spans and under-delivered the rate (6 % for 10 %), fixed by drawing non-overlapping span slots. |
