@@ -25,6 +25,11 @@ from vigil.pifa.observe import Observation
 from vigil.pifa.run_meta import config_hash
 from vigil.pifa.scoring.detectors import SequenceSettings, build_detector
 
+# Bumped whenever the columns a score file carries change, so a resumed run never reuses a
+# file written by an older scorer. Version 2 added the decision frontier and suppression flags
+# (PIFA Phase 7); a version-1 file has no decision times and yields no alerts at all.
+SCORE_SCHEMA_VERSION = 2
+
 _WINDOW_SIGNALS = (
     "completeness",
     "expected",
@@ -231,6 +236,7 @@ def run_scoring(
     )
     unit_hash = config_hash(
         {
+            "schema": SCORE_SCHEMA_VERSION,
             "run_meta": json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8")).get(
                 "config_hash"
             ),

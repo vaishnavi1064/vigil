@@ -122,7 +122,8 @@ Pilot and full matrix are fixed in `configs/pilot.yaml` and `configs/full.yaml` 
 Defined in `METRICS.md` (PIFA Phase 10): pipeline-induced false alarms and missed anomalies
 against a clean reference, gate-suppressed true anomalies, flapping and retractions, time to
 first and to confirmed alert, VUS-PR via TSB-AD's reference implementation (B-7), AUC-PR,
-precision and recall, bootstrap confidence intervals and paired tests. Not yet written.
+precision and recall, bootstrap confidence intervals and paired tests. Written (ADR-073); no
+results computed from them yet.
 
 ## 8. Results
 
