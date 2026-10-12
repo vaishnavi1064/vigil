@@ -1,0 +1,23 @@
+{
+  "zscore_parity_max_abs_diff": {
+    "reference-d8b49f1184-r0": 7.105427357601002e-15,
+    "smoke-dup5-late5-r0": 5.773159728050814e-15
+  },
+  "cpu_ms_per_window_one_series": {
+    "chronos-bolt-tiny": 18.66,
+    "chronos-bolt-small": 19.19,
+    "chronos-bolt-base": 32.63,
+    "timesfm-2.5": 59.83,
+    "moment-large": 142.16
+  },
+  "fp16_cuda_vs_fp32_cpu_median_rel_diff": {
+    "chronos-bolt-tiny": 0.0005,
+    "chronos-bolt-small": 0.0004,
+    "chronos-bolt-base": 0.0003,
+    "timesfm-2.5": 0.0,
+    "moment-large": 0.0001
+  },
+  "gpu": "NVIDIA GeForce RTX 3050 Ti Laptop GPU (sm_86), not a V100",
+  "cpu": "Intel Core i7-12650H",
+  "note": "smoke checks on one TSB-AD-U tuning series (299 windows); not results"
+}

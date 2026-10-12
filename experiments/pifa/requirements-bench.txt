@@ -1,0 +1,31 @@
+# The Stage-2 scoring environment (`~/vigilbench` on Explorer). Separate from `~/vigilrun`,
+# which holds the pinned QLoRA stack (transformers 4.46.3, trl 0.12.0) and must not change.
+#
+# Verified to install and run together on 2026-10-11, Python 3.12 (ADR-067): every model
+# loaded and scored real exported windows, on CPU in fp32 and on a CUDA GPU in fp16, with the
+# fp16 scores matching fp32 to a median relative difference of at most 0.05 %.
+#
+# Two packages are NOT in this file and are installed by `slurm/setup_env.sbatch` around it:
+#   1. torch==2.5.1, first, from the PyTorch index for the node's CUDA (cu121 on Explorer's
+#      V100s, the build the QLoRA run already proved there). transformers 5.x calls
+#      torch.accelerator, which torch 2.5 does not have, which is why transformers is held
+#      at the last 4.x below.
+#   2. momentfm==0.1.4, last, with --no-deps. Its metadata pins transformers 4.33.3 and
+#      numpy 1.25.2 -- numpy 1.25 has no Python 3.12 wheels -- but it was verified to load
+#      MOMENT-1-large and reconstruct correctly with the versions below.
+#
+# Then the platform package itself, without its service dependencies:
+#   pip install -e . --no-deps
+chronos-forecasting==2.3.2
+timesfm==3.0.2
+transformers==4.57.6
+huggingface-hub==0.36.2
+tokenizers==0.22.2
+accelerate==1.15.0
+safetensors==0.8.0
+einops==0.8.2
+numpy==2.5.4
+pandas==3.0.6
+pyarrow==26.0.0
+scipy==1.18.1
+pyyaml==6.0.3

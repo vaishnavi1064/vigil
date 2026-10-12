@@ -31,3 +31,5 @@ experiments/pifa/runs/
 # Personal resume-assistant context document; not project documentation, and stale against
 # the current tree. Kept out of the repository by the owner's decision (2026-10-11).
 Vigil_Complete_Reference.md
+.venv-bench/
+.venv-moment/

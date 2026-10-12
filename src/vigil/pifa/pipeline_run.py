@@ -273,7 +273,14 @@ def run_through_pipeline(
 
     kinds = ("readings", "scores", "observed", "windows")
     topics = {kind: f"pifa.{config.run_id}.{kind}" for kind in kinds}
-    create_topics(bootstrap, list(topics.values()), partitions)
+    create_topics(bootstrap, [topics["readings"], topics["scores"]], partitions)
+    # One partition each for what the reader captures. The job's sinks write unkeyed
+    # records, which Kafka's default partitioner spreads across partitions, and a reader
+    # merging partitions then sees a channel's windows out of the order they fired --
+    # measured: two inversions per channel on a clean run, enough to break score parity.
+    # In a single partition each sink subtask's records keep their order, and every
+    # channel's records come from one subtask.
+    create_topics(bootstrap, [topics["observed"], topics["windows"]], 1)
     notes: list[str] = []
     started = int(time.time() * 1000)
     jid = flink_cluster.submit_job(
@@ -353,6 +360,19 @@ def run_through_pipeline(
             f"the producer fell {stats.max_behind_ms:.0f} ms behind schedule; send timing "
             f"differs from the schedule by up to that much"
         )
+    # Within one restart attempt a channel's normal fires must reach the reader in the order
+    # they fired, or every stateful detector downstream replays a different history.
+    last_end: dict[tuple[str, int], int] = {}
+    inversions = 0
+    for w in sorted(windows, key=lambda w: w.arrival_index):
+        if w.kind != "fire":
+            continue
+        key = (w.channel, w.attempt)
+        if key in last_end and w.end_ms <= last_end[key]:
+            inversions += 1
+        last_end[key] = max(last_end.get(key, w.end_ms), w.end_ms)
+    if inversions:
+        notes.append(f"{inversions} fired windows reached the reader out of firing order")
     # Partition-scoped stalls rely on predicting where a channel's records land; check the
     # prediction against what the broker actually holds, on every run.
     predicted = Counter(
