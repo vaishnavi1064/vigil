@@ -1,0 +1,113 @@
+"""Experiment matrices expand into the conditions and tasks they say, and refuse what is wrong."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from vigil.pifa.matrix import build_matrix, expand_fault_sets, load_matrix
+from vigil.pifa.stage1 import reference_of
+
+CONFIGS = Path(__file__).resolve().parents[1] / "experiments" / "pifa" / "configs"
+
+
+def test_the_pilot_expands_into_its_six_conditions_and_shares_one_reference_per_repeat():
+    m = load_matrix(CONFIGS / "pilot.yaml")
+    assert sorted(c.name for c in m.conditions) == [
+        "u10-clean-alo",
+        "u10-clean-eo",
+        "u10-crash-alo",
+        "u10-crash-eo",
+        "u10-dup5-alo",
+        "u10-dup5-eo",
+    ]
+    assert len({reference_of(c).run_id for c in m.conditions}) == 1
+    runs = m.runs()
+    assert len(runs) == 5 * (1 + 6)
+    for repeat in range(5):
+        batch = [c for c in runs if c.repeat == repeat]
+        kinds = [
+            "ref" if c.name.startswith("reference-") else "derived" if c.is_derived() else "run"
+            for c in batch
+        ]
+        # A derived crash is built from its reference, so the reference must come first.
+        assert kinds == ["ref"] + ["run"] * 4 + ["derived"] * 2
+
+
+def test_the_crash_conditions_carry_the_delivery_mode_of_their_trace():
+    m = load_matrix(CONFIGS / "pilot.yaml")
+    by_name = {c.name: c for c in m.conditions}
+    assert by_name["u10-crash-alo"].pipeline["delivery_mode"] == "at_least_once"
+    assert by_name["u10-crash-eo"].pipeline["delivery_mode"] == "exactly_once"
+
+
+def test_score_tasks_are_numbered_detector_major_so_an_array_index_names_one():
+    m = load_matrix(CONFIGS / "pilot.yaml")
+    tasks = m.score_tasks()
+    assert len(tasks) == 3 * 7
+    assert [t.index for t in tasks] == list(range(21))
+    assert (tasks[0].detector, tasks[0].mitigation) == ("zscore", "none")
+    assert (tasks[7].detector, tasks[7].mitigation) == ("zscore-point", "none")
+    assert tasks[3].params == {"ttl_ms": 60000}
+
+
+def test_first_repeat_references_run_once_per_selection_and_speed():
+    m = load_matrix(CONFIGS / "equivalence.yaml")
+    runs = m.runs()
+    refs = [c for c in runs if c.name.startswith("reference-")]
+    assert len(refs) == 2 and all(c.repeat == 0 for c in refs)
+    assert sorted({c.pipeline["speedup"] for c in refs}) == [1, 20]
+    assert len(runs) == 2 + 4 * 5
+
+
+def _spec(**over):
+    spec = {
+        "name": "t",
+        "data": {"d": {"dataset": "tsb-ad-u", "limit": 1}},
+        "faults": {"clean": []},
+        "grid": [{"data": ["d"], "faults": ["clean"]}],
+    }
+    spec.update(over)
+    return spec
+
+
+def test_rates_become_labelled_fault_sets():
+    sets = expand_fault_sets({"dup": {"template": {"type": "duplicate"}, "rates": [0.005, 0.2]}})
+    assert [(s.label, s.faults[0]["rate"]) for s in sets["dup"]] == [
+        ("dup0.5", 0.005),
+        ("dup20", 0.2),
+    ]
+
+
+def test_a_crash_condition_mislabelled_against_its_trace_is_refused(tmp_path):
+    trace = tmp_path / "t.json"
+    trace.write_text(json.dumps({"delivery_mode": "at_least_once"}), encoding="utf-8")
+    spec = _spec(faults={"crash": [{"type": "pipeline_crash", "trace": str(trace)}]})
+    spec["grid"] = [{"data": ["d"], "faults": ["crash"]}]
+    with pytest.raises(ValueError, match="recorded under at_least_once"):
+        build_matrix(spec)
+
+
+def test_two_different_cells_with_one_name_are_refused():
+    same = _spec(grid=[{"data": ["d"], "faults": ["clean"]}] * 2)
+    assert len(build_matrix(same).conditions) == 1  # identical cells collapse into one
+    clash = _spec(
+        faults={
+            "dup": {"template": {"type": "duplicate"}, "rates": [0.05]},
+            "dup5": [{"type": "late", "rate": 0.05}],
+        },
+        grid=[{"data": ["d"], "faults": ["dup", "dup5"]}],
+    )
+    with pytest.raises(ValueError, match="both named 'd-dup5'"):
+        build_matrix(clash)
+
+
+def test_unknown_keys_fail_loudly():
+    with pytest.raises(ValueError, match="unknown matrix keys"):
+        build_matrix(_spec(repeat=3))
+    with pytest.raises(ValueError, match="unknown keys"):
+        build_matrix(_spec(grid=[{"data": ["d"], "faults": ["clean"], "speed": [1]}]))
+    with pytest.raises(ValueError, match="not defined"):
+        build_matrix(_spec(grid=[{"data": ["d"], "faults": ["nope"]}]))

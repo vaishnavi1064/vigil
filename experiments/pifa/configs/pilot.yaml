@@ -1,0 +1,78 @@
+# The pilot (PIFA Phase 11; B-9 checkpoint 2 reviews its result). Duplicates only, to find
+# out whether a stream-processing fault moves detector errors beyond the pipeline's own
+# run-to-run noise before the full matrix is spent on the question.
+#
+# Series: TSB-AD-U's Tuning split (ADR-071 keeps every look at results on Tuning), one per
+# source family, keeping only series whose first labelled anomaly lies after the training
+# span (thresholds are calibrated on that span, ADR-067) and inside the 6,000-point cut.
+# Exactly ten families qualify, so the rule picks these ten and nothing was hand-chosen.
+#
+# Conditions, each 5 repeats (B-11):
+#   clean-eo / clean-alo   no faults. clean-eo is configured exactly like the reference, so
+#                          its "pipeline-induced" errors are scheduling noise alone: the floor
+#                          every other condition is tested against.
+#   dup5-eo / dup5-alo     5 % of readings re-sent by the producer, 0-20 s later. Exactly-once
+#                          delivery does not remove these: they are distinct records.
+#   crash-eo / crash-alo   this pipeline's own recorded TaskManager crash, replayed on the
+#                          reference's delivered streams (ADR-066), 2 per hour of event time:
+#                          under at-least-once it re-delivers 3.0 s of readings (natural
+#                          duplicates), under exactly-once it re-delivers none. This is where
+#                          the delivery mode bites; with no crash the two modes deliver the same.
+name: pilot
+seed: 20261011
+repeats: 5
+data:
+  u10:
+    dataset: tsb-ad-u
+    split: tuning
+    series:
+      - 003_NAB_id_3_WebService_tr_1362_1st_1462
+      - 038_WSD_id_10_WebService_tr_4042_1st_4142
+      - 142_MSL_id_3_Sensor_tr_1525_1st_4575
+      - 235_SED_id_2_Medical_tr_2499_1st_3840
+      - 270_IOPS_id_11_WebService_tr_5638_1st_5738
+      - 300_TODS_id_14_Synthetic_tr_1250_1st_2555
+      - 305_UCR_id_3_Medical_tr_3000_1st_5948
+      - 535_SMAP_id_5_Sensor_tr_1113_1st_1890
+      - 560_YAHOO_id_10_Synthetic_tr_500_1st_893
+      - 852_OPPORTUNITY_id_11_HumanActivity_tr_500_1st_566
+    max_points: 6000
+    interval_ms: 1000
+faults:
+  clean: []
+  dup:
+    template: {type: duplicate, gap: {kind: uniform, min_ms: 0, max_ms: 20000}}
+    rates: [0.05]
+  crash-eo:
+    faults:
+      - {type: pipeline_crash, trace: experiments/pifa/traces/crash-exactly-once-1x.json, crashes_per_hour: 2}
+    pipeline: {delivery_mode: exactly_once}
+  crash-alo:
+    faults:
+      - {type: pipeline_crash, trace: experiments/pifa/traces/crash-at-least-once-1x.json, crashes_per_hour: 2}
+    pipeline: {delivery_mode: at_least_once}
+pipeline:
+  late_policy: drop
+  speedup: 20
+grid:
+  - {data: [u10], faults: [clean, dup], delivery_mode: [exactly_once, at_least_once]}
+  - {data: [u10], faults: [crash-eo, crash-alo]}
+score:
+  # z-score at two input levels (aggregate, raw) and Chronos-Bolt-tiny at the sequence level.
+  detectors: [zscore, zscore-point, chronos-bolt-tiny]
+  # The three dedup variants (B-8), the binary gate, CAAS with its defaults, and the
+  # reader-side windower alone -- the control that separates a reader-side baseline's effect
+  # from the windower's (ADR-069). The TTL is two windows; every injected re-send here is
+  # inside it, so dedup-ttl should equal dedup-perfect, which is a check, not a finding.
+  mitigations:
+    - none
+    - reader-windows
+    - dedup-perfect
+    - {name: dedup-ttl, params: {ttl_ms: 60000}}
+    - {name: dedup-content, params: {horizon_ms: 30000}}
+    - gate
+    - caas
+  shards: 1
+analyze:
+  grid: default
+  floor: u10-clean-eo

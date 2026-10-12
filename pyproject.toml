@@ -55,13 +55,17 @@ train = [
 ]
 pifa = [
     # The pipeline-fault experiments (experiments/pifa/). Ground truth, observations and
-    # exports are Parquet; configs are YAML. Nothing in the platform imports either.
+    # exports are Parquet; configs are YAML. Nothing in the platform imports either. scipy
+    # supplies the t distribution for the 1x-vs-20x equivalence tests.
     "pyarrow>=17",
     "pyyaml>=6",
+    "scipy>=1.14",
 ]
 dev = [
-    # The PIFA tests round-trip Parquet, so the test environment needs pyarrow too.
+    # The PIFA tests round-trip Parquet and run the equivalence test, so the test
+    # environment needs pyarrow and scipy too.
     "pyarrow>=17",
+    "scipy>=1.14",
     "pytest>=8.3",
     "pytest-timeout>=2.3",
     "ruff>=0.7",

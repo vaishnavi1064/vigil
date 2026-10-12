@@ -27,6 +27,7 @@ Datasets/
 # PIFA run directories: per-run Parquet captures, regenerable from config + seed.
 # Summaries worth keeping are copied into experiments/pifa/results/.
 experiments/pifa/runs/
+experiments/pifa/scores/
 
 # Personal resume-assistant context document; not project documentation, and stale against
 # the current tree. Kept out of the repository by the owner's decision (2026-10-11).

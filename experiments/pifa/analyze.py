@@ -33,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--grid", choices=("default", "ablation", "sensitivity"), default="default")
     p.add_argument("--sweep-config", type=Path, default=HERE / "configs" / "sensitivity.yaml")
     p.add_argument("--tolerance-ms", type=int, default=30_000)
+    p.add_argument("--floor", help="a faultless condition to test every other one against")
     p.add_argument("--figures", action="store_true", help="also draw the figures")
     args = p.parse_args(argv)
     sweep = None
@@ -45,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
         grid=args.grid,
         sweep=sweep,
         tolerance_ms=args.tolerance_ms,
+        floor=args.floor,
     )
     print(json.dumps(counts))
     if args.figures:

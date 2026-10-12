@@ -107,8 +107,14 @@ it is.
   repeats (`repeats.csv`). N for the full runs is chosen from these, before they run.
 - **Pareto**: per condition and detector, a mitigation setting is optimal if no other
   setting has both fewer pipeline-induced errors and a shorter median time to a confirmed alert.
+- **Against the floor**: a faultless condition run exactly like the faulted ones has
+  "pipeline-induced" errors that are scheduling noise alone. Every other condition's errors
+  are averaged over its repeats per series and set against the floor's, per detector and
+  mitigation, by the same sign-flip test over series; Holm-adjusted within each (detector,
+  mitigation) family (`effect.csv`). This is the test of whether a fault's effect is real.
 
 ## 10. Outputs
 
-`per_series.csv`, `summary.csv`, `repeats.csv`, `pareto.csv`, `paired.csv` and
-`mitigation_cost.csv` under the analysis output directory; figures with `--figures`.
+`per_series.csv`, `summary.csv`, `repeats.csv`, `pareto.csv`, `paired.csv`,
+`mitigation_cost.csv` and, when a floor condition is named, `effect.csv`, under the analysis
+output directory; figures with `--figures`.

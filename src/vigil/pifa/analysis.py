@@ -15,6 +15,8 @@ Outputs, under `--out`:
   pareto.csv           per (condition, detector, mitigation setting): pipeline-induced errors
                        against median time to a confirmed alert
   paired.csv           CAAS against each baseline, paired by series
+  effect.csv           with a floor condition named: every condition's pipeline-induced errors
+                       against the floor's, per detector and mitigation, paired by series
 """
 
 from __future__ import annotations
@@ -173,6 +175,7 @@ def analyze(
     grid: str = "default",
     sweep: dict | None = None,
     tolerance_ms: int = WINDOW_MS,
+    floor: str | None = None,
 ) -> dict[str, int]:
     runs = index_runs(runs_root)
     out.mkdir(parents=True, exist_ok=True)
@@ -254,6 +257,8 @@ def analyze(
     _write_csv(pareto(summary), out / "pareto.csv")
     _write_csv(paired(per_series), out / "paired.csv")
     _write_csv(mitigation_cost(per_series), out / "mitigation_cost.csv")
+    if floor:
+        _write_csv(against_floor(per_series, floor), out / "effect.csv")
     return {"series_rows": len(per_series), "summary_rows": len(summary)}
 
 
@@ -444,6 +449,61 @@ def paired(per_series: list[dict]) -> list[dict]:
             )
         adjusted = holm([row["p_value"] for row in out[group_start:]])
         for row, p_adj in zip(out[group_start:], adjusted, strict=True):
+            row["p_holm"] = p_adj
+    return out
+
+
+def against_floor(per_series: list[dict], floor: str) -> list[dict]:
+    """Is a condition's pipeline-induced error more than the pipeline's own run-to-run noise?
+
+    The floor is a faultless condition run exactly as the faulted ones are, so its "pipeline-
+    induced" errors against the reference are scheduling noise alone. Per detector and
+    mitigation, each condition's errors are averaged over repeats per series, set against the
+    floor's, and tested by the paired sign-flip test over series (the unit of independence,
+    ADR-073), Holm-corrected within each (detector, mitigation) family.
+    """
+    by_series: dict[tuple, list[float]] = defaultdict(list)
+    for r in per_series:
+        err = pipeline_errors(r)
+        if r["is_reference"] or err is None:
+            continue
+        by_series[(r["condition"], r["detector"], r["mitigation"], r["series_id"])].append(err)
+    means = {k: statistics.fmean(v) for k, v in by_series.items()}
+    families: dict[tuple, set[str]] = defaultdict(set)
+    for condition, detector, mitigation, _ in means:
+        if condition != floor:
+            families[(detector, mitigation)].add(condition)
+    out = []
+    for (detector, mitigation), conditions in sorted(families.items()):
+        start = len(out)
+        for condition in sorted(conditions):
+            shared = sorted(
+                sid
+                for (c, d, m, sid) in means
+                if (c, d, m) == (condition, detector, mitigation)
+                and (floor, detector, mitigation, sid) in means
+            )
+            if not shared:
+                continue
+            a = [means[(condition, detector, mitigation, s)] for s in shared]
+            b = [means[(floor, detector, mitigation, s)] for s in shared]
+            diff, p, (lo, hi) = paired_test(a, b)
+            out.append(
+                {
+                    "condition": condition,
+                    "floor": floor,
+                    "detector": detector,
+                    "mitigation": mitigation,
+                    "series": len(shared),
+                    "errors_per_series": statistics.fmean(a),
+                    "floor_errors_per_series": statistics.fmean(b),
+                    "excess_over_floor": diff,
+                    "ci_low": lo,
+                    "ci_high": hi,
+                    "p_value": p,
+                }
+            )
+        for row, p_adj in zip(out[start:], holm([r["p_value"] for r in out[start:]]), strict=True):
             row["p_holm"] = p_adj
     return out
 

@@ -1,0 +1,38 @@
+# The 1x-vs-20x equivalence check (B-12), run with the pilot. The protocol -- subset,
+# conditions, compared quantities, margin and test -- is fixed in EXPERIMENTS.md section 6
+# and was written before any of these runs existed.
+#
+# Subset: the pilot series whose training span and first labelled anomaly both lie inside
+# the first 1,800 points (30 minutes of event time at 1 s). Exactly three qualify.
+# References: one clean reference per speed, from the first repeat only. Alert thresholds
+# for BOTH speeds come from the 1x reference, so a difference in alerts is a difference in
+# the stream, not in the calibration (fixed with the protocol, EXPERIMENTS.md).
+name: equivalence
+seed: 20261011
+repeats: 5
+references: first_repeat
+data:
+  u3:
+    dataset: tsb-ad-u
+    split: tuning
+    series:
+      - 003_NAB_id_3_WebService_tr_1362_1st_1462
+      - 560_YAHOO_id_10_Synthetic_tr_500_1st_893
+      - 852_OPPORTUNITY_id_11_HumanActivity_tr_500_1st_566
+    max_points: 1800
+    interval_ms: 1000
+faults:
+  dup:
+    template: {type: duplicate, gap: {kind: uniform, min_ms: 0, max_ms: 20000}}
+    rates: [0.05]
+  late:
+    template: {type: late, delay: {kind: exponential, scale_ms: 9000, min_ms: 6000}}
+    rates: [0.05]
+pipeline:
+  delivery_mode: exactly_once
+  late_policy: drop
+grid:
+  - {data: [u3], faults: [dup, late], speedup: [1, 20]}
+score:
+  detectors: [zscore]
+  mitigations: [none]

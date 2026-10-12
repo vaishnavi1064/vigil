@@ -58,14 +58,34 @@ revisions under `buffer`; **missed anomalies caused by dropped readings under `d
 | Stall (incomplete windows) | producer-side, source or partition scope | fraction of each unit's span |
 | Per-source lag | producer-side | fraction of sources, at least one |
 | **Upstream stage crash** | recorded trace replayed at the producer | crashes per hour of event time (ADR-060, B-13) |
-| **Pipeline crash** | recorded trace applied to a clean run's reader-side arrivals | not built yet -- PIFA Phase 5 (G-20) |
+| **Pipeline crash** | recorded trace applied to a clean run's reader-side arrivals | crashes per hour of event time (ADR-066) |
 
 Rates: 0, 1, 5, 10, 20 %.
 
 ## 5. Matrix
 
-Pilot and full matrix are fixed in `configs/pilot.yaml` and `configs/full.yaml` (PIFA Phase
-11). Decided already:
+Matrices are YAML files expanded by `vigil.pifa.matrix` and run by `run_matrix.py` (ADR-074).
+
+**The pilot** (`configs/pilot.yaml`) runs first. Ten TSB-AD-U Tuning series, one per source
+family, chosen by a rule (first labelled anomaly after the training span and inside the
+6,000-point cut; exactly ten families qualify). Six conditions at 20x under `drop`, 5 repeats
+each: `clean-eo` (the floor: configured exactly like the reference), `clean-alo`, `dup5-eo`,
+`dup5-alo` (5 % producer re-sends, 0-20 s later), and `crash-eo` / `crash-alo` (this
+pipeline's recorded crash, 2 per hour, ADR-066). Detectors: z-score at the aggregate and raw
+levels, Chronos-Bolt-tiny at the sequence level. Mitigations: none, the three dedups (B-8),
+the gate, CAAS with its defaults, and the reader-side windower alone as their control.
+
+**What counts as "the effect is real"**, fixed before the pilot ran: a fault condition's
+effect is real if, under mitigation `none` and for at least one detector, its pipeline-induced
+errors exceed the floor's with a Holm-adjusted p below 0.05 in the floor comparison
+(`METRICS.md` section 9) and a bootstrap interval for the excess that excludes zero. Every
+condition is reported whichever way it falls. With ten series the smallest attainable
+sign-flip p is 2/1024, so the test can reach the bar, but its power is low: a pilot that does
+not reach it says "not detected at this size", not "no effect".
+
+**The full matrix** is written after the pilot is reviewed (B-9 checkpoint 3).
+
+Decided already:
 
 - **Pilot conditions get 5 repeats each** (B-11). Their between-repeat variance is reported
   before N is fixed for the full runs, because two runs of one schedule do not produce
@@ -102,6 +122,15 @@ Pilot and full matrix are fixed in `configs/pilot.yaml` and `configs/full.yaml` 
      lies within a margin of two between-repeat standard deviations at 1x (or one percentage
      point for a fraction, whichever is larger), tested with two one-sided tests at alpha 0.05.
      The margin rule is fixed here so the outcome cannot pick it.
+   - details fixed with `configs/equivalence.yaml`, before any of its runs existed: the three
+     series are the pilot series whose training span and first anomaly both lie inside 1,800
+     points (exactly three); the quantities are each disposition's fraction of readings, the
+     mean window completeness, the count of readings that reached the operator behind its
+     watermark, the mean watermark lag, and **per series** the count of z-score alert
+     incidents (ADR-073's merge); alert thresholds for **both** speeds come from one clean 1x
+     reference (first repeat), so a difference in alerts is the stream's and not the
+     calibration's; the test is Welch's, and a quantity with no spread at either speed is
+     equivalent exactly when its difference lies within the margin.
    If the check fails, the full matrix runs at the slowest speed that passes, or the paper
    reports 20x results as a separate, labelled configuration.
 5. **Run-to-run variability.** The pipeline's scheduling is real, so repeated runs differ.
