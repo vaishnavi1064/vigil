@@ -25,7 +25,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from vigil.delivery import DeliveryMode
-from vigil.pifa.datasets import anchor_now, ar1_fleet
+from vigil.pifa.datasets import anchor_now
 from vigil.pifa.delays import DelayDistribution
 from vigil.pifa.injectors import (
     DuplicateInjector,
@@ -37,6 +37,7 @@ from vigil.pifa.injectors import (
 from vigil.pifa.observe import summarise
 from vigil.pifa.pipeline_run import PipelineRunConfig, run_through_pipeline
 from vigil.pifa.replay import write_ground_truth
+from vigil.pifa.streams import clean_stream, write_stream_tables
 from vigil.pifa.traces import FaultTrace, UpstreamCrashInjector
 from vigil.settings import KafkaSettings
 
@@ -54,8 +55,18 @@ def main(argv: list[str] | None = None) -> int:
         "--late-policy", choices=("drop", "side_output", "buffer", "rescore"), default="drop"
     )
     p.add_argument("--allowed-lateness-ms", type=int, default=30_000)
-    p.add_argument("--channels", type=int, default=8)
-    p.add_argument("--minutes", type=float, default=30.0, help="event-time span of the stream")
+    p.add_argument(
+        "--dataset", choices=("ar1", "tsb-ad-u", "tsb-ad-m", "solar-recording"), default="ar1"
+    )
+    p.add_argument("--split", default="tuning", help="benchmark split (tuning|eval|eval-full|all)")
+    p.add_argument("--series", action="append", default=[], help="explicit series ids")
+    p.add_argument("--families", nargs="*", default=[])
+    p.add_argument("--limit", type=int, default=3)
+    p.add_argument("--max-points", type=int, default=0)
+    p.add_argument("--max-features", type=int, default=0)
+    p.add_argument("--recording", type=Path, default=None, help="solar-recording Parquet")
+    p.add_argument("--channels", type=int, default=8, help="ar1 only")
+    p.add_argument("--minutes", type=float, default=30.0, help="ar1 only: event-time span")
     p.add_argument("--interval-ms", type=int, default=1_000)
     p.add_argument("--speedup", type=float, default=20.0)
     p.add_argument("--late-rate", type=float, default=0.0)
@@ -84,20 +95,39 @@ def main(argv: list[str] | None = None) -> int:
 
     run_id = args.run_id or f"p2-{args.delivery_mode[:3]}-{args.late_policy}-{int(time.time())}"
     out_dir = RUNS / run_id
-    points = int(args.minutes * 60_000 / args.interval_ms)
     t0 = anchor_now()
-    readings = ar1_fleet(
-        channels=args.channels,
-        points=points,
-        interval_ms=args.interval_ms,
-        t0_ms=t0,
-        seed=args.seed,
-    )
+    if args.dataset == "ar1":
+        data = {
+            "dataset": "ar1",
+            "channels": args.channels,
+            "points": int(args.minutes * 60_000 / args.interval_ms),
+            "interval_ms": args.interval_ms,
+            "seed": args.seed,
+        }
+    elif args.dataset == "solar-recording":
+        data = {"dataset": "solar-recording", "path": str(args.recording)}
+    else:
+        data = {
+            "dataset": args.dataset,
+            "split": args.split,
+            "series": args.series,
+            "families": args.families,
+            "limit": args.limit,
+            "max_points": args.max_points,
+            "max_features": args.max_features,
+            "interval_ms": args.interval_ms,
+        }
+    stream = clean_stream(data, t0_ms=t0)
+    readings = stream.readings
+    write_stream_tables(stream, out_dir)
     injectors = []
     if args.stall_s > 0:
-        start = t0 + points * args.interval_ms // 3
+        first_source = stream.sources[readings[0].channel]
+        span = readings[-1].event_ts_ms - t0
         injectors.append(
-            StallInjector(duration_ms=int(args.stall_s * 1000), episodes=[("ar1-00", start)])
+            StallInjector(
+                duration_ms=int(args.stall_s * 1000), episodes=[(first_source, t0 + span // 3)]
+            )
         )
     if args.late_rate > 0:
         delay = DelayDistribution(
@@ -113,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
                 FaultTrace.load(args.upstream_crash_trace), crashes_per_hour=args.crashes_per_hour
             )
         )
-    result = inject(clean_schedule(readings), injectors, seed=args.seed)
+    result = inject(clean_schedule(readings, stream.sources.get), injectors, seed=args.seed)
     write_ground_truth(result, out_dir)
 
     kafka = KafkaSettings.from_env()
@@ -147,8 +177,11 @@ def main(argv: list[str] | None = None) -> int:
         max(0, n - 1 - injected_copies.get(identity, 0)) for identity, n in seen.items()
     )
     out = asdict(summary) | {
+        "data": data,
         "readings_sent": run.produced,
         "clean_readings": len(readings),
+        "labelled_ranges": len(stream.labels),
+        "stream_notes": stream.notes,
         "pipeline_duplicate_deliveries": pipeline_duplicates,
         "attempts_seen": sorted({o.attempt for o in observations}),
         "duplicate_score_windows": run.duplicate_score_windows,

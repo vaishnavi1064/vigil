@@ -6,7 +6,36 @@
 
 ## Open -- needs a human
 
-> **Actually open: B-5 and B-6.**
+> **Actually open: B-5, B-6 and B-14.**
+
+### B-14. The public solar-fleet feed is unreachable. What carries the multi-sensor experiments?
+
+**What was found (PIFA Phase 3, 2026-10-11).** `mqtt.tdengine.com` resolves (18.116.118.165)
+but times out on 1883, 8883 and 443, retried an hour apart, while other public MQTT brokers
+on 1883 connect from the same machine -- so the feed is down or retired, not blocked here.
+The research prompt's multi-sensor experiments name "Vigil solar fleet data (existing path)",
+and that path is the live feed: nothing from it was ever stored, because it has no history
+API (ADR-011).
+
+**What is built anyway.** `experiments/pifa/record_solar_fleet.py` records the feed to
+Parquet, and `vigil.pifa.recordings` replays a recording with its real cadence or on a grid,
+re-sequenced densely per channel, grouped by device. Tested on fixtures; never run against
+the feed, because the feed is not there.
+
+**The options.**
+
+1. **Retry, and record when it returns.** Costs nothing but time, and the recording is the
+   realistic multi-device source the prompt asked for. Unbounded wait.
+2. **Run the multi-sensor experiments on TSB-AD-M as a fleet:** several multivariate series
+   replayed concurrently, each one device whose features are its sensors, with per-source
+   lag and device stalls applied to whole devices. Labelled, public, already fetched, and
+   multi-device by construction -- but the devices are unrelated machines rather than one
+   plant, so cross-device alignment is a synthetic property of the replay.
+3. **Use the platform's own synthetic fleet** (`vigil.scenario`, `vigil.topology`): nodes,
+   racks and metrics with a real topology, seeded and labelled -- but synthetic.
+
+**Recommendation: 2 now, with 1 retried weekly** and the recording swapped in if the feed
+returns. Not taken autonomously because it changes which data a named experiment runs on.
 
 ### B-10. RESOLVED 2026-10-11. `drop` is the job's default; the original handling is kept as `rescore`.
 

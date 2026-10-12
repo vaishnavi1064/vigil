@@ -1,0 +1,77 @@
+{
+  "run_id": "p3-tsb-ad-u",
+  "delivery_mode": "exactly_once",
+  "late_policy": "drop",
+  "job_id": "337622583ca2ddec34d65b7f681daa4f",
+  "topics": {
+    "readings": "pifa.p3-tsb-ad-u.readings",
+    "scores": "pifa.p3-tsb-ad-u.scores",
+    "observed": "pifa.p3-tsb-ad-u.observed"
+  },
+  "started_wall_ms": 1791766323873,
+  "replay": {
+    "sent": 8924,
+    "duplicates_sent": 425,
+    "virtual_span_ms": 3019451,
+    "wall_s": 150.9753438999178,
+    "speedup": 20.0,
+    "max_behind_ms": 11.580899939872324,
+    "delivered": 0,
+    "failed": 0,
+    "started_wall_ms": 1791766330615,
+    "virtual_origin_ms": 1791766320000
+  },
+  "produced": 8924,
+  "delivered": 8924,
+  "kills": [],
+  "observations": 8924,
+  "malformed_observations": 0,
+  "observed_partitions": {
+    "0": 1636,
+    "1": 1194,
+    "2": 1917,
+    "3": 1938,
+    "4": 1800,
+    "5": 1102
+  },
+  "readings_partitions": {
+    "0": 3162,
+    "1": 3134,
+    "2": 2628,
+    "3": 0,
+    "4": 0,
+    "5": 0
+  },
+  "score_records": 833,
+  "score_windows": 833,
+  "duplicate_score_windows": 0,
+  "duplicate_score_windows_with_different_scores": 0,
+  "score_revisions": 0,
+  "checkpoints_completed": 368,
+  "restores": 0,
+  "notes": [],
+  "config": {
+    "run_id": "p3-tsb-ad-u",
+    "delivery_mode": "exactly_once",
+    "late_policy": "drop",
+    "allowed_lateness_ms": 30000,
+    "speedup": 20.0,
+    "checkpoint_interval_ms": 10000,
+    "out_of_orderness_ms": 5000,
+    "idle_timeout_ms": 30000,
+    "parallelism": 2,
+    "kills_at_virtual_ms": [],
+    "kill_hold_s": 60.0,
+    "recovery_budget_s": 180.0,
+    "drain_idle_s": 15.0,
+    "keep_topics": false,
+    "balanced_partitions": true,
+    "time_scaled": true,
+    "effective_processing_time": {
+      "idle_timeout_ms": 1500,
+      "checkpoint_interval_ms": 500,
+      "watermark_interval_ms": 10,
+      "bundle_time_ms": 50
+    }
+  }
+}

@@ -1,14 +1,25 @@
-"""Fetch the TSB-AD-M multivariate benchmark corpus into Datasets/.
+"""Fetch the TSB-AD benchmark corpora into Datasets/.
 
 TSB-AD is the labelled half of the data plan: the live solar feed proves the pipeline runs
-on genuinely unseen data, and this corpus is where precision and recall can actually be
-computed. Roughly 515 MB compressed, 1.6 GB extracted, so it is git-ignored and fetched on
-demand rather than vendored.
+on genuinely unseen data, and these corpora are where precision and recall can actually be
+computed. Two tracks:
+
+  M -- the multivariate track (200 series, ~515 MB compressed, 1.6 GB extracted). The
+       platform's own benchmark (ADR-013), and the pipeline-fault track's second dataset.
+  U -- the univariate track (870 series, ~73 MB compressed). The pipeline-fault track's
+       primary dataset.
+
+Both are git-ignored and fetched on demand rather than vendored. Alongside each track the
+benchmark's own split lists are fetched (`Datasets/TSB-AD-File_List/`) -- TSB-AD publishes
+a Tuning and an Eva split, and any hyperparameter chosen for the pipeline-fault experiments
+is chosen on Tuning only. The lists are pinned to the TSB-AD commit they are read from,
+recorded in `Datasets/TSB-AD-File_List/SOURCE.json`.
 
 Resumable: a partial download is continued with a Range request rather than restarted.
 
-    python scripts/fetch_tsb_ad.py
-    python scripts/fetch_tsb_ad.py --check     # verify an existing copy, download nothing
+    python scripts/fetch_tsb_ad.py                 # track M, as before
+    python scripts/fetch_tsb_ad.py --track U
+    python scripts/fetch_tsb_ad.py --track U --check
 """
 
 from __future__ import annotations
@@ -22,10 +33,14 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-TSB_AD_M_URL = "https://www.thedatum.org/datasets/TSB-AD-M.zip"
 DATASETS_DIR = Path(__file__).resolve().parents[1] / "Datasets"
-ARCHIVE = DATASETS_DIR / "TSB-AD-M.zip"
-EXTRACT_DIR = DATASETS_DIR / "TSB-AD-M"
+TRACK_URL = "https://www.thedatum.org/datasets/TSB-AD-{track}.zip"
+FILE_LIST_DIR = DATASETS_DIR / "TSB-AD-File_List"
+FILE_LIST_REPO = "TheDatumOrg/TSB-AD"
+FILE_LISTS = {
+    "M": ["TSB-AD-M.csv", "TSB-AD-M-Tuning.csv", "TSB-AD-M-Eva.csv"],
+    "U": ["TSB-AD-U.csv", "TSB-AD-U-Tuning.csv", "TSB-AD-U-Eva.csv", "TSB-AD-U-Eva-Full.csv"],
+}
 
 
 def _human(n: float) -> str:
@@ -100,24 +115,56 @@ def summarise(root: Path) -> None:
         print(f"  ... and {len(csvs) - 5:,} more")
 
 
+def fetch_file_lists(track: str) -> None:
+    """Fetch the benchmark's split lists, pinned to the commit they were read from."""
+    import json
+
+    with urllib.request.urlopen(
+        f"https://api.github.com/repos/{FILE_LIST_REPO}/commits/main", timeout=30
+    ) as response:
+        commit = json.loads(response.read())["sha"]
+    FILE_LIST_DIR.mkdir(parents=True, exist_ok=True)
+    source_path = FILE_LIST_DIR / "SOURCE.json"
+    source = json.loads(source_path.read_text(encoding="utf-8")) if source_path.exists() else {}
+    for name in FILE_LISTS[track]:
+        url = (
+            f"https://raw.githubusercontent.com/{FILE_LIST_REPO}/{commit}/Datasets/File_List/{name}"
+        )
+        with urllib.request.urlopen(url, timeout=30) as response:
+            body = response.read()
+        (FILE_LIST_DIR / name).write_bytes(body)
+        source[name] = {
+            "repo": FILE_LIST_REPO,
+            "commit": commit,
+            "sha256": hashlib.sha256(body).hexdigest(),
+            "series": max(0, len(body.decode("utf-8").strip().splitlines()) - 1),
+        }
+        print(f"split list {name}: {source[name]['series']} series @ {commit[:10]}")
+    source_path.write_text(json.dumps(source, indent=2), encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--track", choices=("M", "U"), default="M")
     ap.add_argument("--check", action="store_true", help="report on the local copy and exit")
     ap.add_argument(
         "--keep-archive", action="store_true", help="do not delete the zip after extract"
     )
     args = ap.parse_args(argv)
+    archive = DATASETS_DIR / f"TSB-AD-{args.track}.zip"
+    extract_dir = DATASETS_DIR / f"TSB-AD-{args.track}"
 
     if args.check:
-        if not EXTRACT_DIR.exists():
-            print(f"not present: {EXTRACT_DIR}", file=sys.stderr)
+        if not extract_dir.exists():
+            print(f"not present: {extract_dir}", file=sys.stderr)
             return 1
-        summarise(EXTRACT_DIR)
+        summarise(extract_dir)
         return 0
 
-    if EXTRACT_DIR.exists() and any(EXTRACT_DIR.rglob("*.csv")):
-        print(f"already extracted at {EXTRACT_DIR}")
-        summarise(EXTRACT_DIR)
+    if extract_dir.exists() and any(extract_dir.rglob("*.csv")):
+        print(f"already extracted at {extract_dir}")
+        summarise(extract_dir)
+        fetch_file_lists(args.track)
         return 0
 
     free = shutil.disk_usage(DATASETS_DIR.parent).free
@@ -128,13 +175,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    download(TSB_AD_M_URL, ARCHIVE)
-    print(f"sha256 {sha256(ARCHIVE)}", flush=True)
-    extract(ARCHIVE, DATASETS_DIR)
+    download(TRACK_URL.format(track=args.track), archive)
+    print(f"sha256 {sha256(archive)}", flush=True)
+    extract(archive, DATASETS_DIR)
     if not args.keep_archive:
-        ARCHIVE.unlink(missing_ok=True)
-    root = EXTRACT_DIR if EXTRACT_DIR.exists() else DATASETS_DIR
+        archive.unlink(missing_ok=True)
+    root = extract_dir if extract_dir.exists() else DATASETS_DIR
     summarise(root)
+    fetch_file_lists(args.track)
     return 0
 
 
