@@ -1,0 +1,22 @@
+# The smallest end-to-end Stage-1 condition: three TSB-AD-U tuning series, cut to 3,000
+# points, duplicates and late readings at 5 %, through the real pipeline at 20x. Used to
+# check the plumbing, not to measure anything.
+name: smoke-dup5-late5
+seed: 20261011
+data:
+  dataset: tsb-ad-u
+  split: tuning
+  limit: 3
+  max_points: 3000
+  interval_ms: 1000
+faults:
+  - type: duplicate
+    rate: 0.05
+    gap: {kind: uniform, min_ms: 0, max_ms: 20000}
+  - type: late
+    rate: 0.05
+    delay: {kind: exponential, scale_ms: 9000, min_ms: 6000}
+pipeline:
+  delivery_mode: exactly_once
+  late_policy: drop
+  speedup: 20

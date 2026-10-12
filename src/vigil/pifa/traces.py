@@ -41,6 +41,8 @@ from pathlib import Path
 from vigil.pifa.injectors import Emission, FaultInjector, FaultRecord
 from vigil.pifa.observe import Observation, arrival_order
 
+LONG_MIN = -(2**63)
+
 
 @dataclass(frozen=True)
 class CrashShape:
@@ -245,3 +247,124 @@ class UpstreamCrashInjector(FaultInjector):
         if self.anchors_ms is not None:
             out["anchors_ms"] = list(self.anchors_ms)
         return out
+
+
+@dataclass
+class PipelineCrashResult:
+    observations: list[Observation]
+    windows: list
+    faults: list[FaultRecord]
+    anchors_wall_ms: list[int]
+
+
+def apply_pipeline_crash(
+    observations: Sequence[Observation],
+    windows: Sequence,
+    trace: FaultTrace,
+    *,
+    speedup: float,
+    anchors_wall_ms: Sequence[int] | None = None,
+    crashes_per_hour: float = 0.0,
+    seed: int = 0,
+) -> PipelineCrashResult:
+    """Replay a recorded crash of *this pipeline* onto a clean run's delivered streams.
+
+    The faithful counterpart to `UpstreamCrashInjector` (ADR-060): it works after the
+    pipeline, on what a downstream reader received from a clean run, so no idleness or
+    watermark race is introduced that the real crash would not have had. At each crash
+    point A (a delivery time of the clean run) with shape (outage O, replay span R,
+    catch-up C), all converted from event time to the run's wall time by `speedup`:
+
+      * every record delivered in [A - R, A) is delivered **again** after the outage --
+        readings and fired windows alike, byte-identical, as an at-least-once restore
+        re-emits what it had flushed (R is zero for an exactly-once trace);
+      * every record delivered in [A, A + O + C) is re-timed, in order, into
+        [A + O, A + O + C), after the re-deliveries;
+      * every record from A on carries the next restart attempt, and a re-delivered copy
+        carries no watermark, as a restored source has none until it re-advances.
+
+    Arrival indices are reassigned in the new delivery order. Ground truth comes back as
+    `pipeline_crash_duplicate` and `pipeline_crash_delay` records, evaluation only.
+    """
+    shapes = trace.crashes
+    merged = sorted(
+        [("o", o) for o in observations] + [("w", w) for w in windows],
+        key=lambda kv: kv[1].arrival_index,
+    )
+    if not merged or not shapes:
+        return PipelineCrashResult(list(observations), list(windows), [], [])
+    first = merged[0][1].delivered_ms
+    last = merged[-1][1].delivered_ms
+    if anchors_wall_ms is None:
+        rng = random.Random(f"vigil-pipeline-crash:{seed}")
+        span_s = (last - first) / 1000.0 * speedup  # in event-time seconds
+        footprint = max(c.replay_span_ms + c.outage_ms + c.catchup_ms for c in shapes) / speedup
+        wanted = int(round(crashes_per_hour * span_s / 3600.0))
+        anchors: list[int] = []
+        attempts = 0
+        while len(anchors) < wanted and attempts < 1_000:
+            attempts += 1
+            a = rng.randrange(
+                int(first + footprint), max(int(first + footprint) + 1, int(last - footprint))
+            )
+            if all(abs(a - b) >= 2 * footprint for b in anchors):
+                anchors.append(a)
+        anchors_wall_ms = sorted(anchors)
+    # Each record becomes (delivered_ms, tiebreak, kind, record); tiebreak keeps order.
+    timeline = [(rec.delivered_ms, i, kind, rec) for i, (kind, rec) in enumerate(merged)]
+    faults: list[FaultRecord] = []
+    for n, a in enumerate(sorted(anchors_wall_ms)):
+        shape = shapes[n % len(shapes)]
+        replay = shape.replay_span_ms / speedup
+        start = a + shape.outage_ms / speedup
+        stop = start + max(shape.catchup_ms / speedup, 1.0)
+        episode = f"pipeline_crash-{n:04d}"
+        resend = [t for t in timeline if a - replay <= t[0] < a]
+        held = [t for t in timeline if a <= t[0] < stop]
+        queue = [("resend", t) for t in resend] + [("held", t) for t in held]
+        held_ids = {id(t) for t in held}
+        out = [t for t in timeline if id(t) not in held_ids]
+        for rank, (role, (when, tie, kind, rec)) in enumerate(queue):
+            new_when = int(start + rank * (stop - start) / max(len(queue), 1))
+            if role == "resend":
+                rec = replace(rec, delivered_ms=new_when, watermark_ms=LONG_MIN)
+                out.append((new_when, tie + 0.5, kind, rec))
+                if kind == "o":
+                    faults.append(
+                        FaultRecord(
+                            "pipeline_crash_duplicate",
+                            rec.channel,
+                            rec.seq,
+                            rec.event_ts_ms,
+                            emit_ms=new_when,
+                            shift_ms=new_when - when,
+                            copy=1,
+                            episode=episode,
+                        )
+                    )
+            else:
+                out.append((new_when, tie, kind, replace(rec, delivered_ms=new_when)))
+                if kind == "o":
+                    faults.append(
+                        FaultRecord(
+                            "pipeline_crash_delay",
+                            rec.channel,
+                            rec.seq,
+                            rec.event_ts_ms,
+                            emit_ms=new_when,
+                            shift_ms=new_when - when,
+                            episode=episode,
+                        )
+                    )
+        # From the crash on, records come from the restored attempt.
+        timeline = [
+            (when, tie, kind, replace(rec, attempt=rec.attempt + 1) if when >= a else rec)
+            for when, tie, kind, rec in out
+        ]
+    timeline.sort(key=lambda t: (t[0], t[1]))
+    new_obs: list[Observation] = []
+    new_windows: list = []
+    for index, (_, _, kind, rec) in enumerate(timeline):
+        rec = replace(rec, arrival_index=index)
+        (new_obs if kind == "o" else new_windows).append(rec)
+    return PipelineCrashResult(new_obs, new_windows, faults, list(anchors_wall_ms))

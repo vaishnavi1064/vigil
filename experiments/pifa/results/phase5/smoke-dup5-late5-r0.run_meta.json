@@ -1,0 +1,84 @@
+{
+  "git_sha": "50b3724a16427e22f7e98299ec481a89cd20804b",
+  "git_dirty": true,
+  "config_hash": "20434780a336e32633816e190afcd0db9f09d4548317366f3a8c55f9063299d6",
+  "config": {
+    "name": "smoke-dup5-late5",
+    "data": {
+      "dataset": "tsb-ad-u",
+      "split": "tuning",
+      "limit": 3,
+      "max_points": 3000,
+      "interval_ms": 1000
+    },
+    "faults": [
+      {
+        "type": "duplicate",
+        "rate": 0.05,
+        "gap": {
+          "kind": "uniform",
+          "min_ms": 0,
+          "max_ms": 20000
+        }
+      },
+      {
+        "type": "late",
+        "rate": 0.05,
+        "delay": {
+          "kind": "exponential",
+          "scale_ms": 9000,
+          "min_ms": 6000
+        }
+      }
+    ],
+    "pipeline": {
+      "delivery_mode": "exactly_once",
+      "late_policy": "drop",
+      "speedup": 20
+    },
+    "seed": 20261011,
+    "repeat": 0,
+    "vary_plan": false
+  },
+  "seed": 20261011,
+  "started": "2026-10-12T03:12:22+00:00",
+  "finished": "2026-10-12T03:15:31+00:00",
+  "versions": {
+    "python": "3.12.10",
+    "numpy": "2.5.2",
+    "pyarrow": "25.0.1",
+    "confluent-kafka": "2.15.0",
+    "torch": "2.14.0+cpu",
+    "chronos-forecasting": "2.3.1",
+    "transformers": "5.16.1"
+  },
+  "hardware": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "cpu_count": 16,
+    "gpus": [
+      "NVIDIA GeForce RTX 3050 Ti Laptop GPU, 4096 MiB"
+    ]
+  },
+  "run_id": "smoke-dup5-late5-r0",
+  "t0_ms": 1791774720000,
+  "interval_ms": 1000,
+  "speedup": 20.0,
+  "effective_processing_time": {
+    "idle_timeout_ms": 1500,
+    "checkpoint_interval_ms": 500,
+    "watermark_interval_ms": 10,
+    "bundle_time_ms": 50
+  },
+  "stream_notes": [],
+  "pipeline_notes": [],
+  "export": {
+    "readings_delivered": 8924,
+    "windows_fired": 848,
+    "windows_incomplete": 240,
+    "duplicate_suspect_readings": 425,
+    "readings_in_recovery": 0
+  },
+  "faults_injected": 850
+}

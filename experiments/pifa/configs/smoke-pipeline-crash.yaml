@@ -1,0 +1,18 @@
+# A pipeline crash derived from the smoke selection's clean reference run: the recorded
+# at-least-once crash replayed onto what the reader received (ADR-060).
+name: smoke-pipeline-crash-alo
+seed: 20261011
+data:
+  dataset: tsb-ad-u
+  split: tuning
+  limit: 3
+  max_points: 3000
+  interval_ms: 1000
+faults:
+  - type: pipeline_crash
+    trace: experiments/pifa/traces/crash-at-least-once-1x.json
+    crashes_per_hour: 2
+pipeline:
+  delivery_mode: exactly_once
+  late_policy: drop
+  speedup: 20

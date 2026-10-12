@@ -1,0 +1,68 @@
+{
+  "git_sha": "50b3724a16427e22f7e98299ec481a89cd20804b",
+  "git_dirty": true,
+  "config_hash": "e361d1d6a1b4ab1c0f6ac69dba7d2cffee0699e0759063c38c6d39d6a09f8b7a",
+  "config": {
+    "name": "smoke-pipeline-crash-alo",
+    "data": {
+      "dataset": "tsb-ad-u",
+      "split": "tuning",
+      "limit": 3,
+      "max_points": 3000,
+      "interval_ms": 1000
+    },
+    "faults": [
+      {
+        "type": "pipeline_crash",
+        "trace": "experiments/pifa/traces/crash-at-least-once-1x.json",
+        "crashes_per_hour": 2
+      }
+    ],
+    "pipeline": {
+      "delivery_mode": "exactly_once",
+      "late_policy": "drop",
+      "speedup": 20
+    },
+    "seed": 20261011,
+    "repeat": 0,
+    "vary_plan": false
+  },
+  "seed": 20261011,
+  "started": "2026-10-12T03:15:44+00:00",
+  "finished": "2026-10-12T03:15:45+00:00",
+  "versions": {
+    "python": "3.12.10",
+    "numpy": "2.5.2",
+    "pyarrow": "25.0.1",
+    "confluent-kafka": "2.15.0",
+    "torch": "2.14.0+cpu",
+    "chronos-forecasting": "2.3.1",
+    "transformers": "5.16.1"
+  },
+  "hardware": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "cpu_count": 16,
+    "gpus": [
+      "NVIDIA GeForce RTX 3050 Ti Laptop GPU, 4096 MiB"
+    ]
+  },
+  "run_id": "smoke-pipeline-crash-alo-r0",
+  "derived_from": "reference-d8b49f1184-r0",
+  "crash_anchors_wall_ms": [
+    1791774563794,
+    1791774611303
+  ],
+  "t0_ms": 1791774540000,
+  "interval_ms": 1000,
+  "speedup": 20.0,
+  "export": {
+    "readings_delivered": 8550,
+    "windows_fired": 854,
+    "windows_incomplete": 0,
+    "duplicate_suspect_readings": 51,
+    "readings_in_recovery": 51
+  },
+  "faults_injected": 534
+}

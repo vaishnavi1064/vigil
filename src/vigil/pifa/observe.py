@@ -194,7 +194,10 @@ def write_observations(observations: Iterable[Observation], path) -> None:
 def read_observations(path) -> list[Observation]:
     import pyarrow.parquet as pq
 
-    return [Observation(**row) for row in pq.read_table(path).to_pylist()]
+    return [
+        Observation(**row)
+        for row in pq.read_table(path, columns=list(Observation.__dataclass_fields__)).to_pylist()
+    ]
 
 
 @dataclass

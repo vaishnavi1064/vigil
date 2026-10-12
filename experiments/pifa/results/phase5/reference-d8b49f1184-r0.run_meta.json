@@ -1,0 +1,65 @@
+{
+  "git_sha": "50b3724a16427e22f7e98299ec481a89cd20804b",
+  "git_dirty": true,
+  "config_hash": "e5e4a66f21b86a14f4dcbf6460c170d4f84771465f658c53e215721d3ddc8c73",
+  "config": {
+    "name": "reference-d8b49f1184",
+    "data": {
+      "dataset": "tsb-ad-u",
+      "split": "tuning",
+      "limit": 3,
+      "max_points": 3000,
+      "interval_ms": 1000
+    },
+    "faults": [],
+    "pipeline": {
+      "late_policy": "drop",
+      "speedup": 20,
+      "delivery_mode": "exactly_once"
+    },
+    "seed": 20261011,
+    "repeat": 0,
+    "vary_plan": false
+  },
+  "seed": 20261011,
+  "started": "2026-10-12T03:09:11+00:00",
+  "finished": "2026-10-12T03:12:22+00:00",
+  "versions": {
+    "python": "3.12.10",
+    "numpy": "2.5.2",
+    "pyarrow": "25.0.1",
+    "confluent-kafka": "2.15.0",
+    "torch": "2.14.0+cpu",
+    "chronos-forecasting": "2.3.1",
+    "transformers": "5.16.1"
+  },
+  "hardware": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "cpu_count": 16,
+    "gpus": [
+      "NVIDIA GeForce RTX 3050 Ti Laptop GPU, 4096 MiB"
+    ]
+  },
+  "run_id": "reference-d8b49f1184-r0",
+  "t0_ms": 1791774540000,
+  "interval_ms": 1000,
+  "speedup": 20.0,
+  "effective_processing_time": {
+    "idle_timeout_ms": 1500,
+    "checkpoint_interval_ms": 500,
+    "watermark_interval_ms": 10,
+    "bundle_time_ms": 50
+  },
+  "stream_notes": [],
+  "pipeline_notes": [],
+  "export": {
+    "readings_delivered": 8499,
+    "windows_fired": 848,
+    "windows_incomplete": 0,
+    "duplicate_suspect_readings": 0,
+    "readings_in_recovery": 0
+  },
+  "faults_injected": 0
+}

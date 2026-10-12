@@ -119,8 +119,11 @@ def write_windows(windows: Iterable[FiredWindow], path) -> None:
 def read_windows(path) -> list[FiredWindow]:
     import pyarrow.parquet as pq
 
+    # The exported file carries pipeline-state signals beside the record's own fields;
+    # only the fields a FiredWindow has are read back.
+    fields = list(FiredWindow.__dataclass_fields__)
     out = []
-    for row in pq.read_table(path).to_pylist():
+    for row in pq.read_table(path, columns=fields).to_pylist():
         row["ts"] = tuple(row["ts"])
         row["values"] = tuple(row["values"])
         out.append(FiredWindow(**row))
