@@ -29,6 +29,7 @@ from vigil.ingest.publisher import PublishCounters, ReadingPublisher
 from vigil.pifa import flink_cluster
 from vigil.pifa.delivery_check import ScoreDuplicateTally
 from vigil.pifa.injectors import Emission, balanced_partitions, kafka_partition
+from vigil.pifa.inputs import write_windows
 from vigil.pifa.kafka_topics import create_topics, delete_topics, partition_counts
 from vigil.pifa.observe import Observation, capture, write_observations
 from vigil.pifa.replay import ReplayStats, ScheduleReplayer
@@ -101,7 +102,9 @@ class PipelineRunConfig:
             if effective[k] > v / self.speedup + 1
         ]
 
-    def job_args(self, readings: str, scores: str, observed: str) -> list[str]:
+    def job_args(
+        self, readings: str, scores: str, observed: str, windows: str | None = None
+    ) -> list[str]:
         timing = self.processing_time_settings()
         scaled = []
         if self.time_scaled:
@@ -124,6 +127,7 @@ class PipelineRunConfig:
             scores,
             "--observed-topic",
             observed,
+            *(["--windows-topic", windows] if windows else []),
             "--group",
             f"pifa-{self.run_id}",
             "--transactional-id-prefix",
@@ -163,6 +167,7 @@ class PipelineRunResult:
     delivered: int
     kills: list[KillRecord]
     observations: int
+    fired_windows: int
     malformed_observations: int
     observed_partitions: dict[int, int]
     readings_partitions: dict[int, int]
@@ -266,12 +271,13 @@ def run_through_pipeline(
     if flink_cluster.running_jobs():
         raise flink_cluster.FlinkClusterError("a job is already running on the cluster")
 
-    topics = {kind: f"pifa.{config.run_id}.{kind}" for kind in ("readings", "scores", "observed")}
+    kinds = ("readings", "scores", "observed", "windows")
+    topics = {kind: f"pifa.{config.run_id}.{kind}" for kind in kinds}
     create_topics(bootstrap, list(topics.values()), partitions)
     notes: list[str] = []
     started = int(time.time() * 1000)
     jid = flink_cluster.submit_job(
-        config.job_args(topics["readings"], topics["scores"], topics["observed"])
+        config.job_args(topics["readings"], topics["scores"], topics["observed"], topics["windows"])
     )
     log.info("run %s: job %s", config.run_id, jid)
     flink_cluster.wait_running(jid)
@@ -298,12 +304,13 @@ def run_through_pipeline(
     captured: dict = {}
 
     def read_live() -> None:
-        captured["observations"], captured["malformed"] = capture(
+        captured["result"] = capture(
             bootstrap,
             topics["observed"],
             config.delivery_mode,
             idle_s=config.drain_idle_s,
             should_stop=finished.is_set,
+            windows_topic=topics["windows"],
         )
 
     reader = threading.Thread(target=read_live, daemon=True)
@@ -322,7 +329,12 @@ def run_through_pipeline(
             _wait_for_checkpoint(jid, before + 1)
         finished.set()
         reader.join()
-        observations, malformed = captured["observations"], captured["malformed"]
+        received = captured["result"]
+        observations, windows, malformed = (
+            received.observations,
+            received.windows,
+            received.malformed,
+        )
         tally = _tally_scores(bootstrap, topics["scores"], config.delivery_mode)
         state = flink_cluster.checkpoints(jid)
         observed_partitions = partition_counts(bootstrap, topics["observed"], "pifa-count")
@@ -368,6 +380,7 @@ def run_through_pipeline(
         delivered=counters.delivered,
         kills=crasher.records,
         observations=len(observations),
+        fired_windows=len(windows),
         malformed_observations=malformed,
         observed_partitions=observed_partitions,
         readings_partitions=readings_partitions,
@@ -382,6 +395,7 @@ def run_through_pipeline(
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     write_observations(observations, out_dir / "observed.parquet")
+    write_windows(windows, out_dir / "windows.parquet")
     (out_dir / "pipeline_run.json").write_text(
         json.dumps(asdict(result) | {"config": _config_dict(config)}, indent=2), encoding="utf-8"
     )

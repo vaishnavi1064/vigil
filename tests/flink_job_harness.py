@@ -169,14 +169,16 @@ class KeyedHarness:
         self.processing_ms = 0
         self.key: str | None = None
         self.scores: list[dict] = []
-        self.side: list[dict] = []
+        self.side: list[dict] = []  # per-reading observations
+        self.windows: list[dict] = []  # fired-window records
         function.open(_RuntimeContext(self, attempt))
         self.ctx = _Context(self)
 
     def _collect(self, produced):
         for item in produced or ():
             if isinstance(item, tuple):
-                self.side.append(json.loads(item[1]))
+                target = self.windows if item[0].tag_id == "windows" else self.side
+                target.append(json.loads(item[1]))
             else:
                 self.scores.append(json.loads(item))
 

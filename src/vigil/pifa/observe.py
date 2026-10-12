@@ -85,6 +85,15 @@ def parse_observation(
         return None
 
 
+@dataclass
+class Capture:
+    """What one live reader received: readings, fired windows, and records it could not parse."""
+
+    observations: list[Observation]
+    windows: list
+    malformed: int
+
+
 def capture(
     bootstrap: str,
     topic: str,
@@ -93,7 +102,8 @@ def capture(
     idle_s: float = 15.0,
     group: str | None = None,
     should_stop: Callable[[], bool] = lambda: True,
-) -> tuple[list[Observation], int]:
+    windows_topic: str | None = None,
+) -> Capture:
     """Read the observed topic from the beginning, as a live downstream reader would.
 
     Runs until `should_stop()` is true *and* the topic has been quiet for `idle_s`. Started
@@ -102,9 +112,13 @@ def capture(
     be a checkpoint interval after the operator processed it. Started after the run, the
     stamps are only capture times, and the order is still the consumption order.
 
-    Returns the observations and the number of malformed records skipped.
+    With `windows_topic`, the fired-window records are read by the same consumer, so one
+    arrival index orders readings and windows together -- which is what lets a sequence
+    context be built from only what had arrived before the window it is for.
     """
     from confluent_kafka import Consumer, KafkaError
+
+    from vigil.pifa.inputs import parse_window
 
     consumer = Consumer(
         {
@@ -116,9 +130,11 @@ def capture(
             "max.poll.interval.ms": 600_000,
         }
     )
-    consumer.subscribe([topic])
+    consumer.subscribe([topic] + ([windows_topic] if windows_topic else []))
     out: list[Observation] = []
+    windows: list = []
     malformed = 0
+    arrivals = 0
     idle_since = time.monotonic()
     try:
         while not (should_stop() and time.monotonic() - idle_since >= idle_s):
@@ -134,20 +150,26 @@ def capture(
                     if message.error().code() != KafkaError._PARTITION_EOF:
                         malformed += 1
                     continue
-                obs = parse_observation(
-                    message.value(),
-                    delivered_ms=now,
-                    partition=message.partition(),
-                    offset=message.offset(),
-                    arrival_index=len(out),
-                )
-                if obs is None:
+                if windows_topic and message.topic() == windows_topic:
+                    record = parse_window(message.value(), delivered_ms=now, arrival_index=arrivals)
+                    target = windows
+                else:
+                    record = parse_observation(
+                        message.value(),
+                        delivered_ms=now,
+                        partition=message.partition(),
+                        offset=message.offset(),
+                        arrival_index=arrivals,
+                    )
+                    target = out
+                arrivals += 1
+                if record is None:
                     malformed += 1
                 else:
-                    out.append(obs)
+                    target.append(record)
     finally:
         consumer.close()
-    return out, malformed
+    return Capture(observations=out, windows=windows, malformed=malformed)
 
 
 def arrival_order(observations: Iterable[Observation]) -> list[Observation]:

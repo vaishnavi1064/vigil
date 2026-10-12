@@ -1,0 +1,45 @@
+{
+  "observations": 8924,
+  "distinct_readings": 8499,
+  "duplicate_deliveries": 425,
+  "readings_seen_more_than_once": 425,
+  "dispositions": {
+    "in": 8569,
+    "partial": 322,
+    "dropped": 33
+  },
+  "fault_dispositions": {
+    "late": {
+      "partial": 175,
+      "dropped": 32,
+      "in": 218
+    },
+    "duplicate": {
+      "partial": 146,
+      "in": 278,
+      "dropped": 1
+    }
+  },
+  "faulted_never_observed": {},
+  "data": {
+    "dataset": "tsb-ad-u",
+    "split": "tuning",
+    "series": [],
+    "families": [],
+    "limit": 3,
+    "max_points": 3000,
+    "max_features": 0,
+    "interval_ms": 1000
+  },
+  "readings_sent": 8924,
+  "clean_readings": 8499,
+  "labelled_ranges": 4,
+  "stream_notes": [],
+  "pipeline_duplicate_deliveries": 0,
+  "attempts_seen": [
+    0
+  ],
+  "duplicate_score_windows": 0,
+  "score_revisions": 0,
+  "notes": []
+}

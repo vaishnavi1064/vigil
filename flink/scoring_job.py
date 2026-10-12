@@ -104,8 +104,11 @@ class WindowedZScore(KeyedProcessFunction):
 
     **Observations.** With an `observed` output tag, every reading also produces a record of
     what the operator knew when it arrived: processing time, watermark, what the windows did
-    with it, and which restart attempt this is. That is the pipeline-fault experiments' view
-    of the detector's input (`vigil.pifa.observe`); without the tag nothing extra is emitted.
+    with it, and which restart attempt this is. With a `windows` tag, every window the
+    operator fires -- including a re-fire under `rescore` and a revision under `buffer` --
+    is emitted with its members and its score, which is exactly what the in-job detector saw
+    (ADR-063). Both are the pipeline-fault experiments' view of the detector's input
+    (`vigil.pifa.observe`, `vigil.pifa.inputs`); without the tags nothing extra is emitted.
     """
 
     def __init__(
@@ -118,6 +121,7 @@ class WindowedZScore(KeyedProcessFunction):
         late_policy: str = "drop",
         observed=None,
         allowed_lateness_ms: int = 0,
+        windows=None,
     ):
         self.window_ms = window_ms
         self.slide_ms = slide_ms
@@ -126,6 +130,7 @@ class WindowedZScore(KeyedProcessFunction):
         self.min_points = min_points
         self.late_policy = late_policy
         self.observed = observed
+        self.windows = windows
         self.allowed_lateness_ms = allowed_lateness_ms if late_policy == "buffer" else 0
 
     def open(self, runtime_context: RuntimeContext):
@@ -184,6 +189,28 @@ class WindowedZScore(KeyedProcessFunction):
                 score = max(mean_z, dispersion_z)
         return score, window_mean
 
+    def _window_record(self, ctx, channel, start, end, members, score, kind, revision=0):
+        """One fired window as the operator saw it: members, score, and why it fired."""
+        return (
+            self.windows,
+            json.dumps(
+                {
+                    "channel": channel,
+                    "start": start,
+                    "end": end,
+                    "kind": kind,
+                    "revision": revision,
+                    "ts": [ts for ts, _ in members],
+                    "v": [v for _, v in members],
+                    "score": score,
+                    "op_ms": ctx.timer_service().current_processing_time(),
+                    "wm": ctx.timer_service().current_watermark(),
+                    "attempt": self.attempt,
+                },
+                separators=(",", ":"),
+            ),
+        )
+
     def _absorb(self, values, state):
         for v in values:
             state["count"] += 1
@@ -206,9 +233,9 @@ class WindowedZScore(KeyedProcessFunction):
         if pending is None or first_open > pending:
             self.next_timer.update(first_open)
 
-    def _revise(self, channel, event_ts, reading, closed_through, watermark, buffered) -> list:
+    def _revise(self, ctx, channel, event_ts, reading, closed_through, watermark, buffered):
         """Late firing: re-score each closed window the late reading belongs to that is still
-        inside the allowed lateness. Returns the revision records to emit."""
+        inside the allowed lateness. Returns the records to emit."""
         snapshots = self.snapshots.value() or {}
         first_end = ((event_ts // self.slide_ms) + 1) * self.slide_ms
         last_end = ((event_ts + self.window_ms) // self.slide_ms) * self.slide_ms
@@ -227,7 +254,8 @@ class WindowedZScore(KeyedProcessFunction):
         out = []
         for end in revisable:
             start = end - self.window_ms
-            values = [v for ts, v in buffer if start <= ts < end]
+            members = [(ts, v) for ts, v in buffer if start <= ts < end]
+            values = [v for _, v in members]
             # Folded once per window it belongs to, as it would have been had it been on time.
             current = self._absorb([reading], current)
             if len(values) < self.min_points:
@@ -236,6 +264,19 @@ class WindowedZScore(KeyedProcessFunction):
             if score is None:
                 continue
             snapshots[end]["revisions"] += 1
+            if self.windows is not None:
+                out.append(
+                    self._window_record(
+                        ctx,
+                        channel,
+                        start,
+                        end,
+                        members,
+                        score,
+                        "revision",
+                        revision=snapshots[end]["revisions"],
+                    )
+                )
             out.append(
                 json.dumps(
                     {
@@ -293,6 +334,7 @@ class WindowedZScore(KeyedProcessFunction):
                 self._join_open_windows(ctx, event_ts, reading, boundary, closed_through)
             if self.late_policy == "buffer" and disposition != "in":
                 revisions = self._revise(
+                    ctx,
                     ctx.get_current_key(),
                     event_ts,
                     reading,
@@ -300,7 +342,7 @@ class WindowedZScore(KeyedProcessFunction):
                     watermark,
                     buffered=disposition != "dropped",
                 )
-                if revisions:
+                if any(not isinstance(r, tuple) for r in revisions):
                     disposition = "revised"
             if disposition == "dropped" and self.late_policy == "side_output":
                 disposition = "side"
@@ -330,6 +372,7 @@ class WindowedZScore(KeyedProcessFunction):
     def on_timer(self, timestamp: int, ctx: KeyedProcessFunction.OnTimerContext):
         channel = ctx.get_current_key()
         last_fired = self.last_fired.value()
+        refired = last_fired is not None and timestamp <= last_fired
         if last_fired is None or timestamp > last_fired:
             self.last_fired.update(timestamp)
         buffer = self.buffer.value() or []
@@ -355,18 +398,28 @@ class WindowedZScore(KeyedProcessFunction):
             snapshots[timestamp] = {"ref": dict(state), "revisions": 0}
             self.snapshots.update(snapshots)
 
-        if len(window) < self.min_points:
-            return
-
         values = [v for _, v in window]
         n = len(values)
-        score, window_mean = self._score(values, state)
+        score = window_mean = None
+        if n >= self.min_points:
+            score, window_mean = self._score(values, state)
+            # Score before folding the window into the reference, or the window contributes
+            # to the distribution judging it and partly hides itself.
+            state = self._absorb(values, state)
+            self.reference.update(state)
 
-        # Score before folding the window into the reference, or the window contributes to
-        # the distribution judging it and partly hides itself.
-        state = self._absorb(values, state)
-        self.reference.update(state)
-
+        if self.windows is not None:
+            # Thin windows too: a window that existed and was too thin to score is evidence
+            # about completeness, and leaving it out would make it look as if it never fired.
+            yield self._window_record(
+                ctx,
+                channel,
+                window_start,
+                timestamp,
+                window,
+                score,
+                "refire" if refired else "fire",
+            )
         if score is None:
             return
 
@@ -478,6 +531,7 @@ def main() -> None:
     readings = env.from_source(source, watermarks, "readings")
 
     observed = OutputTag("observed", Types.STRING()) if args.observed_topic else None
+    windows = OutputTag("windows", Types.STRING()) if args.windows_topic else None
     scores = (
         readings.key_by(lambda value: json.loads(value)["channel"], key_type=Types.STRING())
         .process(
@@ -490,6 +544,7 @@ def main() -> None:
                 late_policy=args.late_policy,
                 observed=observed,
                 allowed_lateness_ms=args.allowed_lateness_ms,
+                windows=windows,
             ),
             output_type=Types.STRING(),
         )
@@ -505,6 +560,10 @@ def main() -> None:
         scores.get_side_output(observed).sink_to(
             kafka_sink(args, args.observed_topic, f"{args.transactional_id_prefix}-observed")
         ).name("observed-readings")
+    if windows is not None:
+        scores.get_side_output(windows).sink_to(
+            kafka_sink(args, args.windows_topic, f"{args.transactional_id_prefix}-windows")
+        ).name("fired-windows")
     env.execute("vigil-scoring")
 
 
@@ -570,6 +629,12 @@ def parse_args():
         default=None,
         help="emit one observation per reading to this topic, for the pipeline-fault "
         "experiments; off by default",
+    )
+    p.add_argument(
+        "--windows-topic",
+        default=None,
+        help="emit every fired window with its members and score to this topic, for the "
+        "pipeline-fault experiments; off by default",
     )
     p.add_argument("--from-beginning", action="store_true", default=True)
     p.add_argument("--parallelism", type=int, default=int(os.environ.get("FLINK_PARALLELISM", "2")))
