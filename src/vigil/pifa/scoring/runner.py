@@ -245,8 +245,19 @@ def run_scoring(
         mitigation_obj = build_mitigation(mitigation, mitigation_params or {})
         rows = mitigation_obj.score(detector, data[series_id], settings=settings)
         _write_rows(rows, out_file)
+        if mitigation_obj.dropped:
+            # What the mitigation removed before scoring. Evaluation joins it against ground
+            # truth to count legitimate readings a deduplicator threw away (B-8).
+            _write_rows(mitigation_obj.dropped, target / f"{series_id}.dropped.parquet")
         marker.write_text(
-            json.dumps({"hash": unit_hash, "units": len(rows), "series_id": series_id}),
+            json.dumps(
+                {
+                    "hash": unit_hash,
+                    "units": len(rows),
+                    "series_id": series_id,
+                    "dropped_before_scoring": len(mitigation_obj.dropped),
+                }
+            ),
             encoding="utf-8",
         )
         scored += 1
