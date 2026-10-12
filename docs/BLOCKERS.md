@@ -6,9 +6,28 @@
 
 ## Open -- needs a human
 
-> **Actually open: B-5, B-6 and B-14.**
+> **Actually open: B-5 and B-6.**
 
-### B-14. The public solar-fleet feed is unreachable. What carries the multi-sensor experiments?
+### B-10. RESOLVED 2026-10-11. `drop` is the job's default; the original handling is kept as `rescore`.
+
+**The answer** (architect): make `drop` the platform default; keep `rescore` (the original
+behaviour), `drop` and `buffer` (re-defined as late firing with flagged revisions) as three
+experiment conditions; measure missed anomalies under `drop` as well as duplicates under
+`rescore`; scope every exactly-once claim to delivery. Built as ADR-061.
+
+**What was asked, kept as written in substance.** With late readings sent through the real
+job, its original handling scored 8 already-scored windows a second time on a run with no
+crash, under exactly-once -- the job's `next_window_timer` is cleared when a timer fires, so a
+late reading arriving before the next in-order one registers a timer the watermark has
+passed (ADR-059). The options offered were `drop` as the default (recommended), `side_output`
+as the default, or keeping the original behaviour documented. The recommendation was taken,
+with the third policy re-defined rather than dropped.
+
+### B-14. RESOLVED 2026-10-11. Multi-sensor experiments run on TSB-AD-M as a fleet; the solar feed is retried.
+
+**The answer** (architect): option 2 -- replay several TSB-AD-M series concurrently as a fleet of devices, with per-source lag and stalls applied to whole devices -- and retry the feed periodically, swapping in a recording if it returns.
+
+**What was asked, kept as written:**
 
 **What was found (PIFA Phase 3, 2026-10-11).** `mqtt.tdengine.com` resolves (18.116.118.165)
 but times out on 1883, 8883 and 443, retried an hour apart, while other public MQTT brokers
@@ -36,21 +55,6 @@ the feed, because the feed is not there.
 
 **Recommendation: 2 now, with 1 retried weekly** and the recording swapped in if the feed
 returns. Not taken autonomously because it changes which data a named experiment runs on.
-
-### B-10. RESOLVED 2026-10-11. `drop` is the job's default; the original handling is kept as `rescore`.
-
-**The answer** (architect): make `drop` the platform default; keep `rescore` (the original
-behaviour), `drop` and `buffer` (re-defined as late firing with flagged revisions) as three
-experiment conditions; measure missed anomalies under `drop` as well as duplicates under
-`rescore`; scope every exactly-once claim to delivery. Built as ADR-061.
-
-**What was asked, kept as written in substance.** With late readings sent through the real
-job, its original handling scored 8 already-scored windows a second time on a run with no
-crash, under exactly-once -- the job's `next_window_timer` is cleared when a timer fires, so a
-late reading arriving before the next in-order one registers a timer the watermark has
-passed (ADR-059). The options offered were `drop` as the default (recommended), `side_output`
-as the default, or keeping the original behaviour documented. The recommendation was taken,
-with the third policy re-defined rather than dropped.
 
 ### B-3. RESOLVED 2026-09-13. Trained on the Explorer cluster, and the model beat the baseline.
 
@@ -436,6 +440,7 @@ is for. That is the architect's call, not the implementer's.
 | B-11 | PIFA: how many repeats per condition? | **Pilot conditions get 5 repeats**, and their variance is reported before N is fixed for the full runs. Decided 2026-10-11. | The pilot config carries `repeats: 5`; `experiments/pifa/EXPERIMENTS.md` states the rule. G-21 is what this answers. |
 | B-12 | PIFA: does a 20x time-scaled replay stand in for a 1x one? | **Add a 1x vs 20x equivalence check on a pilot subset** to the threats to validity, run with the pilot. Decided 2026-10-11. | Listed in `experiments/pifa/EXPERIMENTS.md` section 6; ADR-058's calibration is the argument, this is the test. |
 | B-13 | PIFA: the producer-side crash replay models an upstream crash, not this pipeline's (ADR-060). | **Keep it as its own fault type, "upstream stage crash"**, alongside the reader-side replay of the pipeline's own crash built in Phase 5. Decided 2026-10-11. | Renamed `UpstreamCrashInjector`, faults `upstream_crash_duplicate` / `upstream_crash_delay`. |
+| B-14 | PIFA: the public solar-fleet MQTT feed is unreachable; what carries the multi-sensor experiments? | **TSB-AD-M as a fleet** -- several series replayed concurrently, each a device -- **with the feed retried periodically** and a recording swapped in if it returns. Decided 2026-10-11. | `configs/multisensor.yaml` uses TSB-AD-M; `record_solar_fleet.py` stays ready. |
 
 ## Defaulted (proceeding under a recorded assumption)
 
