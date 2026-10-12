@@ -14,7 +14,7 @@ conditioning mechanism is extensible.
 
 > Diagram source: `docs/architecture.svg` (portable, light/dark). Regenerate from this doc when the architecture changes.
 
-Responsibilities: ingestion guarantees durability at the edge; Flink owns exactly-once and
+Responsibilities: ingestion guarantees durability at the edge; Flink owns exactly-once delivery and
 windowing; **reconciliation both proves correctness and emits the health signal**; detection
 scores windows and applies conditioning; serving/store persist; explanation and agent are
 rare-path, off the hot path.
@@ -66,9 +66,11 @@ The novelty lives in one join and one policy.
 - **Recovery.** Checkpoints restore Flink state; the reconciliation harness confirms a consistent state and bounded lag post-fault (NFR-7).
 
 ## 8. Correctness model (scoped)
-At-least-once at the WebSocket edge; **exactly-once** inside Flink/Kafka (2PC + epoch fencing);
-effectively-once at serving. Reconciliation proves the interior guarantee continuously. Claims
-are scoped to where they hold.
+At-least-once at the WebSocket edge; **exactly-once delivery** inside Flink/Kafka (2PC + epoch
+fencing); effectively-once at serving. Reconciliation proves the interior guarantee
+continuously. Claims are scoped to where they hold -- and exactly-once is a property of
+delivery, not of computation: the job's original late handling scored some windows twice
+under late data (ADR-059), which is why `drop` is now its default (ADR-061).
 
 ## 9. Deployment view
 **Two topologies, and only one of them has ever run.**

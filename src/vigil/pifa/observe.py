@@ -28,7 +28,7 @@ from dataclasses import asdict, dataclass
 from vigil.delivery import DeliveryMode, consumer_isolation
 from vigil.pifa.injectors import FaultRecord
 
-DISPOSITIONS = ("in", "partial", "dropped", "side", "refire")
+DISPOSITIONS = ("in", "partial", "dropped", "side", "refire", "revised")
 
 
 @dataclass(frozen=True, slots=True)

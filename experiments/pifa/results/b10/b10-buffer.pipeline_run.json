@@ -1,0 +1,77 @@
+{
+  "run_id": "b10-buffer",
+  "delivery_mode": "exactly_once",
+  "late_policy": "buffer",
+  "job_id": "7cf13e5838c943a59fd7d6ac6eff58e8",
+  "topics": {
+    "readings": "pifa.b10-buffer.readings",
+    "scores": "pifa.b10-buffer.scores",
+    "observed": "pifa.b10-buffer.observed"
+  },
+  "started_wall_ms": 1791765613794,
+  "replay": {
+    "sent": 15120,
+    "duplicates_sent": 720,
+    "virtual_span_ms": 1820530,
+    "wall_s": 91.02795290003996,
+    "speedup": 20.0,
+    "max_behind_ms": 15.997700043953955,
+    "delivered": 0,
+    "failed": 0,
+    "started_wall_ms": 1791765620549,
+    "virtual_origin_ms": 1791765600000
+  },
+  "produced": 15120,
+  "delivered": 15120,
+  "kills": [],
+  "observations": 15120,
+  "malformed_observations": 0,
+  "observed_partitions": {
+    "0": 2943,
+    "1": 2402,
+    "2": 2123,
+    "3": 3387,
+    "4": 2859,
+    "5": 1845
+  },
+  "readings_partitions": {
+    "0": 3797,
+    "1": 3750,
+    "2": 1897,
+    "3": 1888,
+    "4": 1896,
+    "5": 1892
+  },
+  "score_records": 1388,
+  "score_windows": 1388,
+  "duplicate_score_windows": 0,
+  "duplicate_score_windows_with_different_scores": 0,
+  "score_revisions": 755,
+  "checkpoints_completed": 250,
+  "restores": 0,
+  "notes": [],
+  "config": {
+    "run_id": "b10-buffer",
+    "delivery_mode": "exactly_once",
+    "late_policy": "buffer",
+    "allowed_lateness_ms": 30000,
+    "speedup": 20.0,
+    "checkpoint_interval_ms": 10000,
+    "out_of_orderness_ms": 5000,
+    "idle_timeout_ms": 30000,
+    "parallelism": 2,
+    "kills_at_virtual_ms": [],
+    "kill_hold_s": 60.0,
+    "recovery_budget_s": 180.0,
+    "drain_idle_s": 15.0,
+    "keep_topics": false,
+    "balanced_partitions": true,
+    "time_scaled": true,
+    "effective_processing_time": {
+      "idle_timeout_ms": 1500,
+      "checkpoint_interval_ms": 500,
+      "watermark_interval_ms": 10,
+      "bundle_time_ms": 50
+    }
+  }
+}

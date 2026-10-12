@@ -57,7 +57,7 @@ def test_a_floor_that_binds_is_reported_rather_than_hidden():
 
 def test_exactly_once_is_the_default_run():
     assert PipelineRunConfig(run_id="r").delivery_mode is DeliveryMode.EXACTLY_ONCE
-    assert PipelineRunConfig(run_id="r").late_policy == "buffer"
+    assert PipelineRunConfig(run_id="r").late_policy == "drop"
 
 
 class _RecordingCrasher(_Crasher):

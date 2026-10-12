@@ -70,7 +70,7 @@ python flink_parity.py --report-json docs/results/flink-parity-after-kill.json
 | Job behaviour | failed, restarted, and **restored from checkpoint 5**; 7 restore cycles in total while no slots were available |
 | Recovery | **14.9 s** from container restart to redeployed and running (budget 120 s) |
 | Reconciliation over the whole stream afterwards | 168,000 readings, **drift 0**, missing 0, duplicates 0, reordered 0 |
-| Committed window scores | **328 distinct (channel, window), 0 duplicates** |
+| Committed window scores | **328 distinct (channel, window), 0 duplicate deliveries** |
 | Agreement with the Python detector | 328/328 within tolerance, maximum absolute difference **7.7e-12** |
 
 The topic's end offset is 388 against 328 delivered records; the 60-record difference is
@@ -80,7 +80,10 @@ consumer. That gap is what the transactional sink looks like from outside.
 **This is the scenario that exercises two-phase commit**, and it is the one that was missing
 when `docs/CORRECTNESS.md` said the exactly-once claim rested on configuration rather than on
 evidence from this deployment. A job that crashed seven times, restored from a checkpoint,
-and still delivered exactly one committed score per window is that evidence.
+and still delivered exactly one committed score per window is that evidence -- for delivery.
+The stream here was in order; with late readings, the job's original late handling scored
+some closed windows twice, as distinct records that exactly-once then delivered faithfully
+(ADR-059). The default is now `--late-policy drop`, which cannot (ADR-061).
 
 Hold length matters here and 60 s is not arbitrary: Flink notices a dead TaskManager by
 heartbeat timeout, which is tens of seconds. A shorter hold restarts the container before the

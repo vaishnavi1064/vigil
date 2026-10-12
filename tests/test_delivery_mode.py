@@ -194,6 +194,16 @@ def test_a_repeat_with_a_different_score_is_told_apart_from_an_identical_one():
     assert tally.duplicate_windows_with_different_scores == 1
 
 
+def test_a_late_fired_revision_is_counted_apart_and_never_as_a_duplicate():
+    tally = ScoreDuplicateTally()
+    tally.add(_score("a", 0, 1.0))
+    revision = json.loads(_score("a", 0, 1.4))
+    revision["revision"] = 1
+    tally.add(json.dumps(revision).encode())
+    assert tally.revisions == 1
+    assert tally.duplicate_windows == 0
+
+
 def test_malformed_records_are_counted_not_tallied():
     tally = ScoreDuplicateTally()
     tally.add(b"not json")

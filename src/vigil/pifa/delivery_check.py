@@ -57,12 +57,18 @@ class ScoreDuplicateTally:
 
     records: int = 0
     malformed: int = 0
+    # Late-firing revisions (`--late-policy buffer`) re-score a window on purpose and say
+    # so. They are counted here and never as duplicates.
+    revisions: int = 0
     _scores: dict[tuple[str, int], list[float]] = field(default_factory=dict, repr=False)
 
     def add(self, raw: bytes | str) -> None:
         score = parse_window_score(raw)
         if score is None:
             self.malformed += 1
+            return
+        if "revision" in score.detail:
+            self.revisions += 1
             return
         self.records += 1
         self._scores.setdefault((score.channel, score.window_start_ms), []).append(score.score)

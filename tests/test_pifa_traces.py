@@ -8,7 +8,7 @@ import pytest
 
 from vigil.pifa.injectors import Emission, inject
 from vigil.pifa.observe import Observation
-from vigil.pifa.traces import CrashShape, FaultTrace, TraceReplayInjector, measure_crash
+from vigil.pifa.traces import CrashShape, FaultTrace, UpstreamCrashInjector, measure_crash
 
 
 def _obs(seq: int, ts: int, delivered: int, index: int, attempt: int = 0) -> Observation:
@@ -103,9 +103,9 @@ def trace(replay_span_ms: int) -> FaultTrace:
 
 
 def test_a_replayed_crash_resends_the_span_then_delivers_the_backlog_in_order():
-    result = inject(schedule(), [TraceReplayInjector(trace(5_000), anchors_ms=[100_000])], 1)
-    dups = [f for f in result.faults if f.fault == "trace_duplicate"]
-    delayed = [f for f in result.faults if f.fault == "trace_delay"]
+    result = inject(schedule(), [UpstreamCrashInjector(trace(5_000), anchors_ms=[100_000])], 1)
+    dups = [f for f in result.faults if f.fault == "upstream_crash_duplicate"]
+    delayed = [f for f in result.faults if f.fault == "upstream_crash_delay"]
     assert sorted({f.event_ts_ms for f in dups}) == list(range(95_000, 100_000, 1_000))
     assert len(dups) == 10
     assert sorted({f.event_ts_ms for f in delayed}) == list(range(100_000, 130_000, 1_000))
@@ -123,15 +123,15 @@ def test_a_replayed_crash_resends_the_span_then_delivers_the_backlog_in_order():
 
 
 def test_an_exactly_once_trace_replays_as_a_pause_with_no_duplicates():
-    result = inject(schedule(), [TraceReplayInjector(trace(0), anchors_ms=[100_000])], 1)
-    assert not any(f.fault == "trace_duplicate" for f in result.faults)
+    result = inject(schedule(), [UpstreamCrashInjector(trace(0), anchors_ms=[100_000])], 1)
+    assert not any(f.fault == "upstream_crash_duplicate" for f in result.faults)
     assert not any(e.copy for e in result.schedule)
     assert not any(100_000 <= e.emit_ms < 120_000 for e in result.schedule)
 
 
 def test_crashes_per_hour_places_spaced_crashes_reproducibly():
     long = schedule(seconds=36_000, channels=1)
-    inj = TraceReplayInjector(trace(5_000), crashes_per_hour=2.0)
+    inj = UpstreamCrashInjector(trace(5_000), crashes_per_hour=2.0)
     a = inject(long, [inj], seed=7)
     b = inject(long, [inj], seed=7)
     episodes = {f.episode for f in a.faults}

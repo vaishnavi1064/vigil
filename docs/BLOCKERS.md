@@ -6,37 +6,22 @@
 
 ## Open -- needs a human
 
-> **Actually open: B-5, B-6 and B-10.**
+> **Actually open: B-5 and B-6.**
 
-### B-10. The Flink job's default late handling re-scores closed windows. Change the default?
+### B-10. RESOLVED 2026-10-11. `drop` is the job's default; the original handling is kept as `rescore`.
 
-**What was found (PIFA Phase 2).** With late readings sent through the real job, its
-default `buffer` handling scored 8 already-scored windows a second time on a run with no
-crash, under exactly-once -- each second score taken on fewer points, so a different number
-for a window a consumer has already acted on. The mechanism is the job's timer bookkeeping:
-`next_window_timer` is cleared when a timer fires, so a late reading arriving before the
-next in-order one registers a timer at a boundary the watermark has passed, and Flink fires
-it on the next watermark. Reproduced deterministically on the job's own code by
-`tests/test_flink_late_policy.py`. It contradicts what `docs/CORRECTNESS.md` section 3 said
-about late data, which has been scoped to the Python windower. ADR-059.
+**The answer** (architect): make `drop` the platform default; keep `rescore` (the original
+behaviour), `drop` and `buffer` (re-defined as late firing with flagged revisions) as three
+experiment conditions; measure missed anomalies under `drop` as well as duplicates under
+`rescore`; scope every exactly-once claim to delivery. Built as ADR-061.
 
-**The options.**
-
-1. **Make `drop` the default** -- Flink's window-operator semantics: a late reading joins
-   only windows the watermark has not closed and is dropped when it has none left. Matches
-   what CORRECTNESS.md claimed. Changes the platform's scores only when late data exists,
-   which on the measured in-order runs is never.
-2. **Make `side_output` the default** -- as 1, but fully late readings go to a side output a
-   correction path could use. Same scores as 1.
-3. **Keep `buffer`** and document the hazard. The experiments then measure the job as built,
-   hazard included, which is a legitimate "the pipeline lies" result in its own right.
-
-**Recommendation: 1 for the platform, with the experiments running both `buffer` and
-`drop` as separate pipeline configurations,** so the paper can report what the hazard
-costs. Not taken autonomously: it changes the platform's default behaviour, and the research
-prompt requires new behaviour behind flags. B-3 and B-4 are answered and are kept here in place, with
-> their resolution at the top of each entry and the reasoning that preceded it below it --
-> the history is what makes the answer checkable.
+**What was asked, kept as written in substance.** With late readings sent through the real
+job, its original handling scored 8 already-scored windows a second time on a run with no
+crash, under exactly-once -- the job's `next_window_timer` is cleared when a timer fires, so a
+late reading arriving before the next in-order one registers a timer the watermark has
+passed (ADR-059). The options offered were `drop` as the default (recommended), `side_output`
+as the default, or keeping the original behaviour documented. The recommendation was taken,
+with the third policy re-defined rather than dropped.
 
 ### B-3. RESOLVED 2026-09-13. Trained on the Explorer cluster, and the model beat the baseline.
 
@@ -418,6 +403,10 @@ is for. That is the architect's call, not the implementer's.
 | B-7 | PIFA: the paper needs VUS-PR for comparability with TSB-AD, and ADR-023 dropped it after a homemade version scored a perfect detector 0.48. | **Vendor TSB-AD's own reference implementation** (license-checked, attributed), gated by ADR-023's known-answer test (a perfect detector scores 1.0). Decided 2026-10-11. | A new ADR superseding ADR-023 lands with the metrics phase (PIFA Phase 10). AUC-PR, event-level rate and detection latency stay alongside it. |
 | B-8 | PIFA: duplicates carry a perfect `(channel, seq)` identity, so ID dedup removes them completely. Which dedup baselines? | **Three:** (1) perfect unbounded ID dedup; (2) Flink-style ID dedup with bounded state TTL; (3) content-hash dedup for sources without sequence ids, measured for wrongly dropping legitimate repeated readings (e.g. a stuck sensor's identical values) and hiding true anomalies. "Perfect dedup fixes duplicates" is reported as its own result. Decided 2026-10-11. | PIFA Phase 7 builds all three. Duplicate-induced error that survives (1) is reported as zero if it is zero. |
 | B-9 | PIFA: CLAUDE.md asks for a review stop per increment; the research prompt says proceed phase by phase. | **Three review checkpoints**: after Phases 1-2 (real faults reach the export through Flink), after the pilot (is the effect real?), and before the full-matrix configs and SLURM. Commit every phase. Decided 2026-10-11. | Work pauses at those three points for the architect's review. |
+| B-10 | PIFA: the Flink job's original late handling re-scores closed windows, unflagged (ADR-059). Change the default? | **Make `drop` the platform default.** Keep three experiment conditions: `rescore` (the original behaviour), `drop`, and `buffer` -- re-defined as late firing that emits a corrected, flagged revision. Measure missed anomalies under `drop`, not only duplicates under `rescore`. Scope every exactly-once / zero-duplicate claim in the docs to delivery level, noting the re-scored windows. Decided 2026-10-11. | ADR-061. The job's default is `drop`; the original behaviour is `--late-policy rescore`. Docs scoped. |
+| B-11 | PIFA: how many repeats per condition? | **Pilot conditions get 5 repeats**, and their variance is reported before N is fixed for the full runs. Decided 2026-10-11. | The pilot config carries `repeats: 5`; `experiments/pifa/EXPERIMENTS.md` states the rule. G-21 is what this answers. |
+| B-12 | PIFA: does a 20x time-scaled replay stand in for a 1x one? | **Add a 1x vs 20x equivalence check on a pilot subset** to the threats to validity, run with the pilot. Decided 2026-10-11. | Listed in `experiments/pifa/EXPERIMENTS.md` section 6; ADR-058's calibration is the argument, this is the test. |
+| B-13 | PIFA: the producer-side crash replay models an upstream crash, not this pipeline's (ADR-060). | **Keep it as its own fault type, "upstream stage crash"**, alongside the reader-side replay of the pipeline's own crash built in Phase 5. Decided 2026-10-11. | Renamed `UpstreamCrashInjector`, faults `upstream_crash_duplicate` / `upstream_crash_delay`. |
 
 ## Defaulted (proceeding under a recorded assumption)
 

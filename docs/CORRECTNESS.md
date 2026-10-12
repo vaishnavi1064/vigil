@@ -16,12 +16,15 @@
 | Detector -> Postgres | **effectively-once** | The sink upserts on `(channel, t_start_ms, raised_by)`, so a replay re-derives the same rows instead of duplicating them | Built |
 | Kafka → ClickHouse (serving) | **effectively-once** | Offsets commit after the batch is written, so a crash replays; the replay collapses on `ReplacingMergeTree`'s `(channel, seq, event_ts)` key, and the per-minute rollup counts distinct identities so it is right before the merge too | Built, measured |
 | Kafka → Iceberg (lake) | **effectively-once** | The consumed offsets are written into the same Iceberg snapshot as the rows they produced, so position and data commit atomically and a crash re-reads a batch that was never committed (ADR-044). Kafka's own offset store is switched off, so there is exactly one record of position | Built, measured: restarted with `--from-beginning` and read 0 records; 0 duplicate rows |
-| Inside Flink | **exactly-once** via 2PC: source offsets in the checkpoint, sink writes in a Kafka transaction committed on checkpoint completion, stable transactional-id prefix for epoch fencing | — | Built, running |
+| Inside Flink | **exactly-once delivery** via 2PC (each committed record is delivered once; not a claim that each window is *computed* once, see section 3): source offsets in the checkpoint, sink writes in a Kafka transaction committed on checkpoint completion, stable transactional-id prefix for epoch fencing | — | Built, running |
 | Reconciliation drift = 0 over a multi-hour run | reconciliation harness, 4-hour soak | **Met.** 5,749,412 readings across 12 channels over 240.0 minutes: drift 0, missing 0, duplicates 0, reordered 0. The independent broker audit reports +77 (see below) |
 
 The end-to-end claim today is therefore: **at-most-once at the edge, exactly-once into the
-Kafka log, exactly-once through the Flink job, effectively-once at the episode sink and at
-both storage sinks.** It is
+Kafka log, exactly-once delivery through the Flink job, effectively-once at the episode sink
+and at both storage sinks.** Every exactly-once statement in this file is about *delivery* --
+whether a record reaches a reader once. None of them says a window is scored once: under the
+job's original late handling, 8 windows were scored twice on a run with no crash, each score a
+distinct record delivered exactly once (section 3, ADR-059). It is
 *not* "exactly-once end to end" -- the edge is weaker and is stated as such -- and the
 zero-drift claim is scoped to the durations actually measured, which is minutes, not hours.
 
@@ -87,9 +90,13 @@ arrives while no timer is pending registers one the watermark has already passed
 window that was already scored is **scored a second time** on whatever is still buffered and
 folded into the reference again: 8 such windows on a 14,400-reading run with no crash, under
 exactly-once. The parity measurement in section 3a was on in-order data and could not see
-this. The job's original behaviour is unchanged and still the default; `--late-policy drop`
-or `side_output` follows Flink's window-operator semantics and never fires a closed window.
-Whether the default should change is open as B-10.
+this. **Since ADR-061 the job's default is `--late-policy drop`**, which follows Flink's
+window-operator semantics: a late reading joins only the windows the watermark has not closed
+and is dropped when it has none left, so a closed window can never fire again. The original
+behaviour survives as `rescore` for the pipeline-fault experiments, beside `buffer`, which
+re-scores a closed window on purpose, as a flagged revision, within an allowed lateness.
+`drop` is still not the Python windower's rule -- the windower drops any reading behind its
+watermark outright, while the job lets a partly late reading join its still-open windows.
 
 ---
 
@@ -162,7 +169,7 @@ TaskManager was SIGKILLed mid-checkpoint and held down for 60 seconds
 | Job behaviour | failed, restarted, **restored from checkpoint 5**; 7 restore cycles while no slots were free |
 | Recovery | **14.9 s** from container restart to redeployed and running |
 | Reconciliation over the stream afterwards | 168,000 readings, **drift 0**, missing 0, duplicates 0 |
-| Committed window scores | **328 distinct (channel, window), 0 duplicates** |
+| Committed window scores | **328 distinct (channel, window), 0 duplicate deliveries** (on in-order data, so no late reading could cause a re-score) |
 | Agreement with the Python detector, after the crash | **328/328**, maximum absolute difference 7.7e-12 |
 
 Read with `isolation.level=read_committed`, the scores topic delivered each window exactly
@@ -174,7 +181,8 @@ a transactional sink looks like from outside.
 does not establish behaviour under repeated kills, under a kill landing inside the commit
 itself rather than between checkpoints, or across a multi-TaskManager cluster. The claim is
 that this deployment's two-phase commit survived a crash and delivered exactly once -- not
-that it has been exhaustively tested.
+that it has been exhaustively tested, and not that the job computes each window once, which
+under late data it did not (section 3).
 
 ---
 

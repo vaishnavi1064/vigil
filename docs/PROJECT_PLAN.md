@@ -222,6 +222,9 @@ gated, and traced.
 - **Effectively-once** at the serving layer.
 - Claims are scoped to where each guarantee actually holds — never overstated. The
   reconciliation harness *proves* the interior guarantee continuously.
+- *(Added 2026-10-11.)* "Exactly-once" here means exactly-once *delivery*. It does not mean a
+  window is computed once: the built job's original late-data handling scored some windows
+  twice under late readings (ADR-059, ADR-061).
 
 ---
 

@@ -16,7 +16,7 @@ bottom. Where a target was missed it says so, and the misses are the interesting
 
 | What | Measured | Where |
 |---|---|---|
-| **Exactly-once through Flink, fault-tested** | TaskManager SIGKILLed mid-checkpoint and held down 60 s: 58/58 samples unhealthy, restored from checkpoint 5, recovered in **14.9 s**, and a `read_committed` consumer saw **328 distinct window scores with 0 duplicates** | [CHAOS](docs/CHAOS.md) 2.1 |
+| **Exactly-once delivery through Flink, fault-tested** | TaskManager SIGKILLed mid-checkpoint and held down 60 s: 58/58 samples unhealthy, restored from checkpoint 5, recovered in **14.9 s**, and a `read_committed` consumer saw **328 distinct window scores with 0 duplicate deliveries**. Delivery-level: each committed score reached the reader once. It is not a claim about the computation -- under the job's original late handling, late readings caused windows to be *scored* twice, as distinct records each delivered once (ADR-059; `drop` is now the default, ADR-061). | [CHAOS](docs/CHAOS.md) 2.1 |
 | **Zero reconciliation drift over four hours** | **5,749,412 readings** across 12 channels over **240.0 minutes**: drift 0, missing 0, duplicates 0, reordered 0, at all sixteen checkpoints | [CORRECTNESS](docs/CORRECTNESS.md) 4a |
 | **Chaos** | **5 fault modes** — broker kill, broker pause, network partition, consumer kill, Flink TaskManager kill — each proving it disrupted something (20/20 samples unserviceable) and each recovering inside a 60 s budget. Worst recovery 25.1 s | [CHAOS](docs/CHAOS.md) |
 | **Detection latency** | Hot-path rolling z-score **0.493 ms p99** over 352 windows against a 250 ms budget — clear by roughly 500x, so NFR-1 is met and is plainly not what binds this design. Chronos-Bolt-tiny runs off that path at 34.8 ms p99 | [EVALUATION](docs/EVALUATION.md) 5.1b |
@@ -113,7 +113,9 @@ silently empty stream.
 **Flink.** Event-time windows with per-channel watermarks, RocksDB state, and **exactly-once
 via two-phase commit** — source offsets in the checkpoint, sink writes in a Kafka transaction
 committed on checkpoint completion. Verified by killing the TaskManager mid-checkpoint and
-counting duplicates on the other side: zero.
+counting duplicate deliveries on the other side: zero. That is a statement about delivery;
+the job's original late-data handling could score a closed window twice (ADR-059), which is
+why `--late-policy drop` is now its default (ADR-061).
 
 **Detection.** Two detectors over the same windows: a rolling z-score on the hot path
 (**0.493 ms p99** against a 250 ms budget) and a zero-shot Chronos-Bolt foundation model
@@ -145,10 +147,12 @@ Not the stack. The stack is a list anyone can copy. Two things here are not.
 
 Most streaming projects claim exactly-once. This one was made to prove it while being broken.
 
-- **Exactly-once, fault-tested.** The Flink TaskManager was SIGKILLed mid-checkpoint and held
-  down for 60 s. 58/58 health samples went unserviceable, the job restored from checkpoint 5
-  and recovered in **14.9 s**, and a `read_committed` consumer then counted **328 distinct
-  window scores with 0 duplicates**. The first attempt at this test *passed in 0.1 s* against a
+- **Exactly-once delivery, fault-tested.** The Flink TaskManager was SIGKILLed mid-checkpoint
+  and held down for 60 s. 58/58 health samples went unserviceable, the job restored from
+  checkpoint 5 and recovered in **14.9 s**, and a `read_committed` consumer then counted **328
+  distinct window scores with 0 duplicate deliveries**. Scoped to delivery: the pipeline-fault
+  experiments later found the job's original late handling could score a closed window twice
+  -- a computation defect that exactly-once delivers faithfully (ADR-059, ADR-061). The first attempt at this test *passed in 0.1 s* against a
   job that had never redeployed — Flink reports a dead job healthy for about 50 s — so the
   check now requires the vertices to have actually moved before it will believe a recovery.
 - **Zero drift over four hours.** **5,749,412 readings**, 240.0 minutes, drift 0 / missing 0 /

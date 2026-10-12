@@ -15,10 +15,11 @@ the crash is measured in the reader's terms:
 A trace stores those in event-time milliseconds (wall milliseconds times the recording's
 speed, which is 1 for a realistic trace).
 
-**Two ways to replay one, and they are different faults (ADR-060).** `TraceReplayInjector`
-applies the shape at the *producer*: the readings due during the outage and catch-up are
-re-timed into the catch-up window, preceded by re-sends of the replay span, and the result is
-sent through the pipeline. That is an upstream stage crashing with this shape -- and the
+**Two ways to replay one, and they are different fault types (ADR-060).** The *upstream
+stage crash* (`UpstreamCrashInjector`) applies the shape at the producer: the readings due
+during the outage and catch-up are re-timed into the catch-up window, preceded by re-sends
+of the replay span, and the result is sent through the pipeline. That is an upstream stage
+crashing with this shape -- and the
 pipeline's response to it is part of the measurement, because while the producer is silent
 the pipeline's partitions go idle, and when they resume together the watermark can jump
 ahead of some of them. Measured: replaying the at-least-once trace twice onto a 30-minute
@@ -141,7 +142,7 @@ def measure_crash(
 
 
 @dataclass
-class TraceReplayInjector(FaultInjector):
+class UpstreamCrashInjector(FaultInjector):
     """Replay recorded crash shapes onto a schedule, as an upstream crash.
 
     At each crash point A, with shape (outage O, replay span R, catch-up C): re-sends of the
@@ -157,7 +158,7 @@ class TraceReplayInjector(FaultInjector):
     trace: FaultTrace
     crashes_per_hour: float = 0.0
     anchors_ms: Sequence[int] | None = None
-    name: str = "trace"
+    name: str = "upstream_crash"
 
     def _anchors(self, schedule: list[Emission], rng: random.Random) -> list[int]:
         if self.anchors_ms is not None:
@@ -207,7 +208,7 @@ class TraceReplayInjector(FaultInjector):
                     additions.append(copy)
                     faults.append(
                         FaultRecord(
-                            "trace_duplicate",
+                            "upstream_crash_duplicate",
                             e.channel,
                             e.seq,
                             e.event_ts_ms,
@@ -221,7 +222,7 @@ class TraceReplayInjector(FaultInjector):
                     out[i] = replace(e, emit_ms=when)
                     faults.append(
                         FaultRecord(
-                            "trace_delay",
+                            "upstream_crash_delay",
                             e.channel,
                             e.seq,
                             e.event_ts_ms,

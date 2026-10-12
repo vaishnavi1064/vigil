@@ -48,7 +48,9 @@ _FLOORS = {
 class PipelineRunConfig:
     run_id: str
     delivery_mode: DeliveryMode = DeliveryMode.EXACTLY_ONCE
-    late_policy: str = "buffer"
+    late_policy: str = "drop"
+    # How long a closed window stays revisable under the `buffer` late policy.
+    allowed_lateness_ms: int = 30_000
     speedup: float = 20.0
     checkpoint_interval_ms: int = 10_000
     out_of_orderness_ms: int = 5_000
@@ -114,6 +116,8 @@ class PipelineRunConfig:
             DeliveryMode(self.delivery_mode).value,
             "--late-policy",
             self.late_policy,
+            "--allowed-lateness-ms",
+            str(self.allowed_lateness_ms),
             "--readings-topic",
             readings,
             "--scores-topic",
@@ -166,6 +170,7 @@ class PipelineRunResult:
     score_windows: int
     duplicate_score_windows: int
     duplicate_score_windows_with_different_scores: int
+    score_revisions: int
     checkpoints_completed: int
     restores: int
     notes: list[str] = field(default_factory=list)
@@ -370,6 +375,7 @@ def run_through_pipeline(
         score_windows=tally.distinct_windows,
         duplicate_score_windows=tally.duplicate_windows,
         duplicate_score_windows_with_different_scores=tally.duplicate_windows_with_different_scores,
+        score_revisions=tally.revisions,
         checkpoints_completed=state.completed,
         restores=state.restored,
         notes=notes,

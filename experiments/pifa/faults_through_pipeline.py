@@ -37,7 +37,7 @@ from vigil.pifa.injectors import (
 from vigil.pifa.observe import summarise
 from vigil.pifa.pipeline_run import PipelineRunConfig, run_through_pipeline
 from vigil.pifa.replay import write_ground_truth
-from vigil.pifa.traces import FaultTrace, TraceReplayInjector
+from vigil.pifa.traces import FaultTrace, UpstreamCrashInjector
 from vigil.settings import KafkaSettings
 
 RUNS = Path(__file__).resolve().parent / "runs"
@@ -50,7 +50,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--delivery-mode", choices=[m.value for m in DeliveryMode], default="exactly_once"
     )
-    p.add_argument("--late-policy", choices=("buffer", "drop", "side_output"), default="buffer")
+    p.add_argument(
+        "--late-policy", choices=("drop", "side_output", "buffer", "rescore"), default="drop"
+    )
+    p.add_argument("--allowed-lateness-ms", type=int, default=30_000)
     p.add_argument("--channels", type=int, default=8)
     p.add_argument("--minutes", type=float, default=30.0, help="event-time span of the stream")
     p.add_argument("--interval-ms", type=int, default=1_000)
@@ -62,7 +65,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dup-gap-max-ms", type=float, default=20_000)
     p.add_argument("--stall-s", type=float, default=0.0, help="one stall on the first channel")
     p.add_argument("--kill-at-s", type=float, action="append", default=[])
-    p.add_argument("--trace", type=Path, default=None, help="replay a recorded crash trace")
+    p.add_argument(
+        "--upstream-crash-trace",
+        type=Path,
+        default=None,
+        help="replay a recorded crash trace at the producer, as an upstream stage crashing",
+    )
     p.add_argument("--crashes-per-hour", type=float, default=2.0)
     p.add_argument("--no-time-scaling", action="store_true")
     p.add_argument("--checkpoint-interval-ms", type=int, default=10_000)
@@ -99,9 +107,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.dup_rate > 0:
         gap = DelayDistribution("uniform", min_ms=0, max_ms=args.dup_gap_max_ms)
         injectors.append(DuplicateInjector(rate=args.dup_rate, gap=gap))
-    if args.trace is not None:
+    if args.upstream_crash_trace is not None:
         injectors.append(
-            TraceReplayInjector(FaultTrace.load(args.trace), crashes_per_hour=args.crashes_per_hour)
+            UpstreamCrashInjector(
+                FaultTrace.load(args.upstream_crash_trace), crashes_per_hour=args.crashes_per_hour
+            )
         )
     result = inject(clean_schedule(readings), injectors, seed=args.seed)
     write_ground_truth(result, out_dir)
@@ -111,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         run_id=run_id,
         delivery_mode=DeliveryMode(args.delivery_mode),
         late_policy=args.late_policy,
+        allowed_lateness_ms=args.allowed_lateness_ms,
         speedup=args.speedup,
         checkpoint_interval_ms=args.checkpoint_interval_ms,
         kills_at_virtual_ms=[int(s * 1000) for s in args.kill_at_s],
@@ -128,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     injected_copies = Counter(
         (f.channel, f.seq, f.event_ts_ms)
         for f in result.faults
-        if f.fault in ("duplicate", "trace_duplicate")
+        if f.fault in ("duplicate", "upstream_crash_duplicate")
     )
     seen = Counter(o.identity for o in observations)
     # Copies beyond what the injector sent: duplication the pipeline produced by itself.
@@ -141,6 +152,7 @@ def main(argv: list[str] | None = None) -> int:
         "pipeline_duplicate_deliveries": pipeline_duplicates,
         "attempts_seen": sorted({o.attempt for o in observations}),
         "duplicate_score_windows": run.duplicate_score_windows,
+        "score_revisions": run.score_revisions,
         "notes": run.notes,
     }
     (out_dir / "summary.json").write_text(json.dumps(out, indent=2), encoding="utf-8")

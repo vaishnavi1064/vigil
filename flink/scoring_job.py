@@ -87,15 +87,20 @@ class WindowedZScore(KeyedProcessFunction):
     State is a single value per channel rather than a buffer of readings: the estimator is
     incremental, so the job's state stays O(channels) instead of O(channels x window).
 
-    **Late readings.** `late_policy` decides what happens to a reading whose windows have
-    already been scored. `buffer` is the original behaviour and stays the default: every
-    reading joins the buffer, so a partly late one is counted in the windows that have not
-    fired yet. It has one hazard, recorded rather than fixed silently: a late reading that
-    arrives while no timer is pending registers a timer the watermark has already passed,
-    which fires on the next watermark and scores an already-scored window a second time.
-    `drop` and `side_output` follow Flink's own window-operator semantics instead -- a
-    reading joins only the windows the watermark has not closed, is dropped (or routed to the
-    side output) when it has none left, and never causes a closed window to fire.
+    **Late readings** (ADR-059, ADR-061). `late_policy` decides what happens to a reading
+    whose windows have already been scored:
+
+      * `drop` (the default) follows Flink's window-operator semantics: a reading joins only
+        the windows the watermark has not closed, is dropped when it has none left, and can
+        never make a closed window fire.
+      * `side_output` is `drop`, with fully late readings marked for a side output.
+      * `buffer` is late firing: a closed window still inside `allowed_lateness_ms` is
+        scored again with the late reading included and emitted as a flagged *revision*,
+        against the reference as it stood when the window first fired.
+      * `rescore` is the job's original behaviour, kept for the experiments: every reading
+        joins the buffer, and a late one that arrives while no timer is pending registers a
+        timer the watermark has passed, so a closed window is scored a second time,
+        unflagged, on whatever is still buffered.
 
     **Observations.** With an `observed` output tag, every reading also produces a record of
     what the operator knew when it arrived: processing time, watermark, what the windows did
@@ -110,8 +115,9 @@ class WindowedZScore(KeyedProcessFunction):
         decay: float,
         warmup: int,
         min_points: int,
-        late_policy: str = "buffer",
+        late_policy: str = "drop",
         observed=None,
+        allowed_lateness_ms: int = 0,
     ):
         self.window_ms = window_ms
         self.slide_ms = slide_ms
@@ -120,6 +126,7 @@ class WindowedZScore(KeyedProcessFunction):
         self.min_points = min_points
         self.late_policy = late_policy
         self.observed = observed
+        self.allowed_lateness_ms = allowed_lateness_ms if late_policy == "buffer" else 0
 
     def open(self, runtime_context: RuntimeContext):
         # One entry per channel, held for the life of the job. This is exactly the state
@@ -137,6 +144,11 @@ class WindowedZScore(KeyedProcessFunction):
         # reading and to keep the window-operator policies from firing a closed window.
         self.last_fired = runtime_context.get_state(
             ValueStateDescriptor("last_fired_window_end", Types.LONG())
+        )
+        # Late firing only: for each closed window still inside the allowed lateness, the
+        # reference as it was before the window was folded in, and how often it was revised.
+        self.snapshots = runtime_context.get_state(
+            ValueStateDescriptor("window_snapshots", Types.PICKLED_BYTE_ARRAY())
         )
         self.attempt = runtime_context.get_attempt_number()
         self.subtask = runtime_context.get_index_of_this_subtask()
@@ -157,6 +169,93 @@ class WindowedZScore(KeyedProcessFunction):
             return "partial"
         return "in"
 
+    def _score(self, values, state):
+        """The window's score against a reference, or None while the reference is cold."""
+        n = len(values)
+        window_mean = sum(values) / n
+        score = None
+        if state["count"] >= self.warmup and state["weight"] > 1.0:
+            variance = max(state["m2"] / (state["weight"] - 1.0), 0.0)
+            sigma = math.sqrt(variance)
+            if sigma > 1e-9:
+                mean_z = abs(window_mean - state["mean"]) / sigma * math.sqrt(n)
+                window_var = sum((v - window_mean) ** 2 for v in values) / max(n - 1, 1)
+                dispersion_z = abs(math.sqrt(max(window_var, 0.0)) / sigma - 1.0) * math.sqrt(n / 2)
+                score = max(mean_z, dispersion_z)
+        return score, window_mean
+
+    def _absorb(self, values, state):
+        for v in values:
+            state["count"] += 1
+            state["weight"] = state["weight"] * self.decay + 1.0
+            delta = v - state["mean"]
+            state["mean"] += delta / state["weight"]
+            state["m2"] = state["m2"] * self.decay + delta * (v - state["mean"])
+        return state
+
+    def _join_open_windows(self, ctx, event_ts, reading, boundary, closed_through) -> None:
+        buffer = self.buffer.value() or []
+        buffer.append((event_ts, reading))
+        self.buffer.update(buffer)
+        # The earliest window this reading can still join -- never a closed one, so nothing
+        # here can make a scored window fire again.
+        first_open = max(boundary, (closed_through // self.slide_ms + 1) * self.slide_ms)
+        pending = self.next_timer.value()
+        if pending is None or first_open != pending:
+            ctx.timer_service().register_event_time_timer(first_open)
+        if pending is None or first_open > pending:
+            self.next_timer.update(first_open)
+
+    def _revise(self, channel, event_ts, reading, closed_through, watermark, buffered) -> list:
+        """Late firing: re-score each closed window the late reading belongs to that is still
+        inside the allowed lateness. Returns the revision records to emit."""
+        snapshots = self.snapshots.value() or {}
+        first_end = ((event_ts // self.slide_ms) + 1) * self.slide_ms
+        last_end = ((event_ts + self.window_ms) // self.slide_ms) * self.slide_ms
+        revisable = [
+            end
+            for end in range(first_end, min(last_end, closed_through) + 1, self.slide_ms)
+            if end in snapshots and end + self.allowed_lateness_ms > watermark
+        ]
+        if not revisable:
+            return []
+        buffer = self.buffer.value() or []
+        if not buffered:
+            buffer.append((event_ts, reading))
+            self.buffer.update(buffer)
+        current = self.reference.value() or {"count": 0, "weight": 0.0, "mean": 0.0, "m2": 0.0}
+        out = []
+        for end in revisable:
+            start = end - self.window_ms
+            values = [v for ts, v in buffer if start <= ts < end]
+            # Folded once per window it belongs to, as it would have been had it been on time.
+            current = self._absorb([reading], current)
+            if len(values) < self.min_points:
+                continue
+            score, window_mean = self._score(values, dict(snapshots[end]["ref"]))
+            if score is None:
+                continue
+            snapshots[end]["revisions"] += 1
+            out.append(
+                json.dumps(
+                    {
+                        "detector": "flink-zscore",
+                        "channel": channel,
+                        "window_start_ms": start,
+                        "window_end_ms": end,
+                        "score": score,
+                        "points": len(values),
+                        "window_mean": window_mean,
+                        "reference_mean": snapshots[end]["ref"]["mean"],
+                        "revision": snapshots[end]["revisions"],
+                    },
+                    separators=(",", ":"),
+                )
+            )
+        self.reference.update(current)
+        self.snapshots.update(snapshots)
+        return out
+
     def process_element(self, value, ctx: KeyedProcessFunction.Context):
         try:
             record = json.loads(value)
@@ -168,8 +267,9 @@ class WindowedZScore(KeyedProcessFunction):
         boundary = ((event_ts // self.slide_ms) + 1) * self.slide_ms
         watermark = ctx.timer_service().current_watermark()
         last_fired = self.last_fired.value()
+        revisions = []
 
-        if self.late_policy == "buffer":
+        if self.late_policy == "rescore":
             disposition = self._reach(event_ts, last_fired)
             buffer = self.buffer.value() or []
             buffer.append((event_ts, reading))
@@ -189,24 +289,24 @@ class WindowedZScore(KeyedProcessFunction):
         else:
             closed_through = watermark if last_fired is None else max(watermark, last_fired)
             disposition = self._reach(event_ts, closed_through)
-            if disposition == "dropped":
-                if self.late_policy == "side_output":
-                    disposition = "side"
-            else:
-                buffer = self.buffer.value() or []
-                buffer.append((event_ts, reading))
-                self.buffer.update(buffer)
-                # The earliest window this reading can still join -- never a closed one, so
-                # nothing here can make a scored window fire again.
-                first_open = max(boundary, (closed_through // self.slide_ms + 1) * self.slide_ms)
-                pending = self.next_timer.value()
-                if pending is None or first_open != pending:
-                    ctx.timer_service().register_event_time_timer(first_open)
-                if pending is None or first_open > pending:
-                    self.next_timer.update(first_open)
+            if disposition != "dropped":
+                self._join_open_windows(ctx, event_ts, reading, boundary, closed_through)
+            if self.late_policy == "buffer" and disposition != "in":
+                revisions = self._revise(
+                    ctx.get_current_key(),
+                    event_ts,
+                    reading,
+                    closed_through,
+                    watermark,
+                    buffered=disposition != "dropped",
+                )
+                if revisions:
+                    disposition = "revised"
+            if disposition == "dropped" and self.late_policy == "side_output":
+                disposition = "side"
 
+        yield from revisions
         if self.observed is None:
-            yield from ()
             return
         yield (
             self.observed,
@@ -237,37 +337,34 @@ class WindowedZScore(KeyedProcessFunction):
         window = [(ts, v) for ts, v in buffer if window_start <= ts < timestamp]
 
         # Drop what no future window can reach. Without this the buffer grows without bound
-        # and the job's memory becomes a function of uptime.
-        retained = [(ts, v) for ts, v in buffer if ts >= timestamp - self.window_ms]
+        # and the job's memory becomes a function of uptime. Late firing keeps the allowed
+        # lateness on top, because a revision re-reads a window that has already closed.
+        horizon = self.window_ms + self.allowed_lateness_ms
+        retained = [(ts, v) for ts, v in buffer if ts >= timestamp - horizon]
         self.buffer.update(retained)
         self.next_timer.clear()
+
+        state = self.reference.value() or {"count": 0, "weight": 0.0, "mean": 0.0, "m2": 0.0}
+        if self.late_policy == "buffer":
+            watermark = ctx.timer_service().current_watermark()
+            snapshots = {
+                end: snap
+                for end, snap in (self.snapshots.value() or {}).items()
+                if end + self.allowed_lateness_ms > watermark
+            }
+            snapshots[timestamp] = {"ref": dict(state), "revisions": 0}
+            self.snapshots.update(snapshots)
 
         if len(window) < self.min_points:
             return
 
-        state = self.reference.value() or {"count": 0, "weight": 0.0, "mean": 0.0, "m2": 0.0}
         values = [v for _, v in window]
         n = len(values)
-        window_mean = sum(values) / n
-
-        score = None
-        if state["count"] >= self.warmup and state["weight"] > 1.0:
-            variance = max(state["m2"] / (state["weight"] - 1.0), 0.0)
-            sigma = math.sqrt(variance)
-            if sigma > 1e-9:
-                mean_z = abs(window_mean - state["mean"]) / sigma * math.sqrt(n)
-                window_var = sum((v - window_mean) ** 2 for v in values) / max(n - 1, 1)
-                dispersion_z = abs(math.sqrt(max(window_var, 0.0)) / sigma - 1.0) * math.sqrt(n / 2)
-                score = max(mean_z, dispersion_z)
+        score, window_mean = self._score(values, state)
 
         # Score before folding the window into the reference, or the window contributes to
         # the distribution judging it and partly hides itself.
-        for v in values:
-            state["count"] += 1
-            state["weight"] = state["weight"] * self.decay + 1.0
-            delta = v - state["mean"]
-            state["mean"] += delta / state["weight"]
-            state["m2"] = state["m2"] * self.decay + delta * (v - state["mean"])
+        state = self._absorb(values, state)
         self.reference.update(state)
 
         if score is None:
@@ -392,6 +489,7 @@ def main() -> None:
                 min_points=args.min_points,
                 late_policy=args.late_policy,
                 observed=observed,
+                allowed_lateness_ms=args.allowed_lateness_ms,
             ),
             output_type=Types.STRING(),
         )
@@ -455,10 +553,17 @@ def parse_args():
     )
     p.add_argument(
         "--late-policy",
-        choices=("buffer", "drop", "side_output"),
-        default="buffer",
-        help="buffer keeps the original behaviour; drop and side_output never fire a window "
-        "the watermark has closed (see WindowedZScore)",
+        choices=("drop", "side_output", "buffer", "rescore"),
+        default="drop",
+        help="drop (default) never fires a window the watermark has closed; buffer re-scores "
+        "a closed window as a flagged revision within --allowed-lateness-ms; rescore is the "
+        "original behaviour, kept for the pipeline-fault experiments (see WindowedZScore)",
+    )
+    p.add_argument(
+        "--allowed-lateness-ms",
+        type=int,
+        default=30_000,
+        help="how long a closed window stays revisable under --late-policy buffer",
     )
     p.add_argument(
         "--observed-topic",
