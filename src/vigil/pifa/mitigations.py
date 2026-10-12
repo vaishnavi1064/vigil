@@ -60,6 +60,11 @@ class Mitigation:
         self.params = params
         self.dropped: list[dict] = []  # readings removed before scoring, evaluation sidecar
 
+    @property
+    def scoring_params(self) -> dict:
+        """The parameters that change what is scored, which name the output directory."""
+        return self.params
+
     def score(self, detector, data: SeriesData, *, settings=None) -> list[dict]:
         rows = self._score(detector, data, settings)
         frontier = _Frontier(data.readings)
@@ -141,6 +146,9 @@ class _ReaderWindows:
         self._fired: dict[tuple[str, int], int] = {}  # (channel, start) -> revisions so far
         self._watermark = LONG_MIN
         self.tracker = PipelineStateTracker()
+        # Windows whose last chance to change has passed, with the reading whose arrival
+        # retired them: the moment a confirm/retract decision can no longer wait.
+        self.expired: list[dict] = []
 
     def _starts(self, ts: int) -> range:
         first = ((ts - WINDOW_MS) // SLIDE_MS + 1) * SLIDE_MS
@@ -190,6 +198,16 @@ class _ReaderWindows:
                     self.lateness_ms, self.delay_ms
                 ):
                     del windows[start]  # no later reading can change it
+                    self.expired.append(
+                        {
+                            "series_id": row["series_id"],
+                            "channel": channel,
+                            "start_ms": start,
+                            "end_ms": end,
+                            "arrival_index": row["arrival_index"],
+                            "delivered_ms": row["arrival_time_ms"],
+                        }
+                    )
         return out
 
     def _emit(self, row, channel, start, members, kind, revision) -> dict:
@@ -396,6 +414,10 @@ MITIGATIONS: dict[str, type[Mitigation]] = {
 
 
 def build_mitigation(name: str, params: dict) -> Mitigation:
+    if name == "caas":
+        from vigil.caas.scoring import CAASMitigation
+
+        return CAASMitigation(**params)
     try:
         cls = MITIGATIONS[name]
     except KeyError as exc:

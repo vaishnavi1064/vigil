@@ -110,10 +110,14 @@ def score_series(
     windows: list[dict] | None = None,
     readings: list[dict] | None = None,
     update_gate: UpdateGate = _always,
+    update_view: Callable[[dict], dict] | None = None,
     settings: SequenceSettings | None = None,
 ) -> list[dict]:
     """Score one series. `windows` / `readings` default to the delivered ones; a mitigation
-    passes its own. `update_gate(row)` decides whether a unit may change detector state."""
+    passes its own. `update_gate(row)` decides whether a unit may change detector state, and
+    `update_view(row)` what it changes it with -- by default the unit itself; CAAS folds a
+    window with its known repeats removed."""
+    view = update_view or (lambda row: row)
     windows = data.windows if windows is None else windows
     readings = data.readings if readings is None else readings
     rows: list[dict] = []
@@ -126,7 +130,7 @@ def score_series(
             o = observation_of(r)
             score = detector.score(o)
             if update_gate(r):
-                detector.update(o)
+                detector.update(observation_of(view(r)))
             rows.append(_point_row(r, score))
         return rows
     if detector.level is InputLevel.AGGREGATE:
@@ -134,7 +138,7 @@ def score_series(
             w = window_of(r)
             score = detector.score(w)
             if update_gate(r):
-                detector.update(w)
+                detector.update(window_of(view(r)))
             rows.append(_window_row(r, score))
         return rows
     settings = settings or SequenceSettings()
@@ -147,7 +151,7 @@ def score_series(
         # may not update the detector does not enter the history later contexts are built
         # from.
         if update_gate(r):
-            builder.observe(w)
+            builder.observe(window_of(view(r)))
     scores = detector.score_batch(inputs)
     return [_window_row(r, s) for r, s in zip(windows, scores, strict=True)]
 
@@ -184,6 +188,14 @@ def _point_row(r: dict, score: float | None) -> dict:
     }
 
 
+def mitigation_dir(mitigation: str, params: dict | None) -> str:
+    """A mitigation's output directory: its name, plus a short hash of its parameters, so a
+    sweep over one mitigation's settings never overwrites itself."""
+    if not params:
+        return mitigation
+    return f"{mitigation}-{config_hash(params)[:8]}"
+
+
 @dataclass
 class ScoringSummary:
     run_id: str
@@ -210,8 +222,13 @@ def run_scoring(
     settings = settings or SequenceSettings()
     run_id = run_dir.name
     data = load_run(run_dir)
-    target = out_root / run_id / detector_name / mitigation
+    scoring_params = build_mitigation(mitigation, mitigation_params or {}).scoring_params
+    target = out_root / run_id / detector_name / mitigation_dir(mitigation, scoring_params)
     target.mkdir(parents=True, exist_ok=True)
+    (target / "mitigation.json").write_text(
+        json.dumps({"mitigation": mitigation, "scoring_params": scoring_params}, indent=2),
+        encoding="utf-8",
+    )
     unit_hash = config_hash(
         {
             "run_meta": json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8")).get(
@@ -219,7 +236,7 @@ def run_scoring(
             ),
             "detector": detector_name,
             "mitigation": mitigation,
-            "mitigation_params": mitigation_params or {},
+            "mitigation_params": scoring_params,
             "settings": {k: v for k, v in asdict(settings).items() if k != "timings_ms"},
         }
     )

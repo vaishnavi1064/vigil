@@ -1,0 +1,46 @@
+"""The ablation grid and the sensitivity grid, as mitigation parameter sets.
+
+The ablation runs each component alone and every combination -- eight configurations, all
+other settings at their defaults -- so each component's contribution is isolated on
+identical scored inputs. Only component 3 changes the scores, so the eight need two scoring
+runs (protection on and off); components 1 and 2 are applied to those scores afterwards.
+
+The sensitivity grid sweeps the hyperparameters one at a time around the defaults (a full
+factorial over four of them would be 72 settings per detector per run) and is scored on the
+benchmark's Tuning split only (ADR-071). Only `horizon_ms` and `protect_completeness` need
+re-scoring; the rest are decision settings.
+"""
+
+from __future__ import annotations
+
+import itertools
+
+from vigil.caas.config import CAASConfig
+
+
+def ablation_grid() -> list[dict]:
+    """All 2^3 on/off combinations of the three components."""
+    out = []
+    for provisional, adaptive, protect in itertools.product((False, True), repeat=3):
+        out.append(
+            CAASConfig(provisional=provisional, adaptive=adaptive, protect=protect).as_dict()
+        )
+    return out
+
+
+def sensitivity_grid(spec: dict[str, list]) -> list[dict]:
+    """One-at-a-time sweeps around the defaults: for each named setting, every listed value
+    with everything else at its default. The defaults themselves appear once."""
+    base = CAASConfig().as_dict()
+    seen = {tuple(sorted(base.items()))}
+    out = [base]
+    for name, values in spec.items():
+        if name not in base:
+            raise ValueError(f"unknown CAAS setting {name!r}")
+        for value in values:
+            candidate = base | {name: value}
+            key = tuple(sorted(candidate.items()))
+            if key not in seen:
+                seen.add(key)
+                out.append(candidate)
+    return out

@@ -1,0 +1,15 @@
+# CAAS sensitivity sweep (PIFA Phase 8), one setting at a time around the defaults. Runs ONLY
+# on Stage-1 runs built from the TSB-AD Tuning split (ADR-071); the chosen setting is frozen
+# before any Eva-split run is scored with CAAS. The selection rule is fixed in ADR-071 and
+# experiments/pifa/METRICS.md, not chosen after seeing the curves.
+stage: score
+mitigation: caas
+grid: sensitivity
+data_split: tuning
+detectors: [zscore, chronos-bolt-small]
+sweep:
+  kappa: [0.0, 0.5, 1.0, 2.0, 4.0]
+  confirm_completeness: [0.9, 0.95, 1.0]
+  horizon_ms: [10000, 30000, 60000]
+  protect_completeness: [0.9, 0.95, 1.0]
+  w_late: [0.0, 0.5, 1.0]

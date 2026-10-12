@@ -1,0 +1,9 @@
+# CAAS ablation (PIFA Phase 8): every on/off combination of the three components -- each
+# alone, each pair, all three, none -- on identical scored inputs. Scored by Stage 2 with
+# `mitigation: caas` and each parameter set from vigil.caas.sweeps.ablation_grid(); all other
+# CAAS settings stay at their defaults. "none" (all off) is the reader-windows baseline by
+# construction, which is the check that the ablation measures the components and nothing else.
+stage: score
+mitigation: caas
+grid: ablation
+detectors: [zscore, chronos-bolt-tiny, chronos-bolt-small, chronos-bolt-base, timesfm-2.5, moment-large]
