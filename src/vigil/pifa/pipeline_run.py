@@ -37,6 +37,11 @@ from vigil.pifa.replay import ReplayStats, ScheduleReplayer
 log = logging.getLogger("vigil.pifa.pipeline_run")
 
 
+class PipelineRunIncomplete(RuntimeError):
+    """The pipeline did not process the whole schedule, so the run measures a broken
+    cluster rather than the condition. Never exported as a result."""
+
+
 _FLOORS = {
     "idle_timeout_ms": 500,
     "checkpoint_interval_ms": 500,
@@ -69,6 +74,8 @@ class PipelineRunConfig:
     balanced_partitions: bool = True
     # Scale the job's processing-time constants down by the replay speed (ADR-058).
     time_scaled: bool = True
+    # Start every run on a new TaskManager process (flink_cluster.fresh_taskmanager).
+    fresh_taskmanager: bool = True
 
     def _live_processing_time(self) -> dict[str, int]:
         return {
@@ -270,6 +277,9 @@ def run_through_pipeline(
         raise flink_cluster.FlinkClusterError("Flink JobManager not reachable")
     if flink_cluster.running_jobs():
         raise flink_cluster.FlinkClusterError("a job is already running on the cluster")
+    if config.fresh_taskmanager:
+        took = flink_cluster.fresh_taskmanager(slots=config.parallelism)
+        log.info("run %s: fresh TaskManager in %.1f s", config.run_id, took)
 
     kinds = ("readings", "scores", "observed", "windows")
     topics = {kind: f"pifa.{config.run_id}.{kind}" for kind in kinds}
@@ -344,6 +354,7 @@ def run_through_pipeline(
         )
         tally = _tally_scores(bootstrap, topics["scores"], config.delivery_mode)
         state = flink_cluster.checkpoints(jid)
+        final_job_state = flink_cluster.job_detail(jid).get("state")
         observed_partitions = partition_counts(bootstrap, topics["observed"], "pifa-count")
         readings_partitions = partition_counts(bootstrap, topics["readings"], "pifa-count")
     finally:
@@ -417,8 +428,26 @@ def run_through_pipeline(
     write_observations(observations, out_dir / "observed.parquet")
     write_windows(windows, out_dir / "windows.parquet")
     (out_dir / "pipeline_run.json").write_text(
-        json.dumps(asdict(result) | {"config": _config_dict(config)}, indent=2), encoding="utf-8"
+        json.dumps(
+            asdict(result) | {"config": _config_dict(config), "final_job_state": final_job_state},
+            indent=2,
+        ),
+        encoding="utf-8",
     )
+    # Every send yields at least one observation, whatever its disposition (a dropped reading
+    # is observed as dropped), so fewer observations than sends means records were lost to
+    # the cluster, not to the condition. And with no kill configured the job must still be
+    # running at the end: an unplanned restart is a confound, not a fault under study.
+    if len(observations) < len(schedule):
+        raise PipelineRunIncomplete(
+            f"run {config.run_id}: {len(observations)} observations for {len(schedule)} sends "
+            f"(job {jid} ended {final_job_state}); see {out_dir / 'pipeline_run.json'}"
+        )
+    if not config.kills_at_virtual_ms and (final_job_state != "RUNNING" or state.restored):
+        raise PipelineRunIncomplete(
+            f"run {config.run_id}: job {jid} was {final_job_state} with {state.restored} "
+            f"restores and no kill configured"
+        )
     if not config.keep_topics:
         delete_topics(bootstrap, list(topics.values()))
     return result, observations

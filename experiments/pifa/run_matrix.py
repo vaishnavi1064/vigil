@@ -26,8 +26,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from vigil.pifa.matrix import Matrix, load_matrix
-from vigil.pifa.run_meta import config_hash
+from vigil.pifa.matrix import Matrix, load_matrix, run_is_done
 
 HERE = Path(__file__).resolve().parent
 OVERHEAD_S = 40  # job submission, drain and export, measured on the smoke runs
@@ -42,16 +41,10 @@ def dirs(matrix: Matrix, root: Path) -> tuple[Path, Path, Path]:
 
 
 def existing(run_dir: Path, condition) -> bool:
-    meta_path = run_dir / "run_meta.json"
-    if not meta_path.exists():
-        return False
-    meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    if meta.get("config_hash") != config_hash(condition.as_config()):
-        raise SystemExit(
-            f"{run_dir} was made from a different config than the matrix now says; "
-            "move it aside or restore the config -- it is not overwritten silently"
-        )
-    return True
+    try:
+        return run_is_done(run_dir, condition)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
 
 
 def plan(matrix: Matrix, root: Path) -> int:
@@ -131,11 +124,11 @@ def score(matrix: Matrix, root: Path, args) -> int:
         tasks = [t for t in tasks if t.detector in args.detectors]
     if args.mitigations:
         tasks = [t for t in tasks if t.mitigation in args.mitigations]
-    run_dirs = [runs_dir / c.run_id for c in matrix.runs()]
-    missing = [d.name for d in run_dirs if not (d / "run_meta.json").exists()]
+    done = {c.run_id: existing(runs_dir / c.run_id, c) for c in matrix.runs()}
+    missing = [run_id for run_id, ok in done.items() if not ok]
     if missing:
         print(f"warning: {len(missing)} runs not made yet, skipped: {missing[:5]}", flush=True)
-    run_dirs = [d for d in run_dirs if (d / "run_meta.json").exists()]
+    run_dirs = [runs_dir / run_id for run_id, ok in done.items() if ok]
     for task in tasks:
         for run_dir in run_dirs:
             series = sorted(load_run(run_dir))[task.shard :: task.shards]

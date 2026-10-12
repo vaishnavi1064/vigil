@@ -84,11 +84,21 @@ def now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def collect(config: dict, *, seed: int, started: str, extra: dict | None = None) -> dict:
+def git_state() -> dict:
+    """The commit and whether the tree was dirty -- taken when a run starts, because a run
+    takes minutes and the tree can change under it."""
     status = _git("status", "--porcelain")
     return {
         "git_sha": _git("rev-parse", "HEAD"),
         "git_dirty": bool(status) if status is not None else None,
+    }
+
+
+def collect(
+    config: dict, *, seed: int, started: str, extra: dict | None = None, git: dict | None = None
+) -> dict:
+    return {
+        **(git or git_state()),
         "config_hash": config_hash(config),
         "config": config,
         "seed": seed,

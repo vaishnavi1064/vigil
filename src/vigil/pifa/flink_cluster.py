@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 DEFAULT_JOBMANAGER_URL = "http://localhost:8081"
 DEFAULT_JOBMANAGER_CONTAINER = "vigil-flink-jm"
+DEFAULT_TASKMANAGER_CONTAINER = "vigil-flink-tm"
 JOB_PATH = "/opt/vigil/scoring_job.py"
 
 _SUBMITTED = re.compile(r"JobID\s+([0-9a-f]{32})")
@@ -126,6 +127,58 @@ def checkpoints(jid: str, jobmanager_url: str = DEFAULT_JOBMANAGER_URL) -> Check
         latest_completed_ack_ms=completed.get("latest_ack_timestamp"),
         latest_restored_id=restored.get("id"),
     )
+
+
+def taskmanagers(jobmanager_url: str = DEFAULT_JOBMANAGER_URL) -> list[dict]:
+    return _get(f"{jobmanager_url}/taskmanagers").get("taskmanagers", [])
+
+
+def _wait_for(condition, timeout_s: float, what: str) -> None:
+    deadline = time.perf_counter() + timeout_s
+    while time.perf_counter() < deadline:
+        try:
+            if condition():
+                return
+        except (urllib.error.URLError, OSError, ValueError):
+            pass
+        time.sleep(1.0)
+    raise FlinkClusterError(f"timed out after {timeout_s:g}s waiting for {what}")
+
+
+def fresh_taskmanager(
+    *,
+    slots: int,
+    container: str = DEFAULT_TASKMANAGER_CONTAINER,
+    timeout_s: float = 180.0,
+    jobmanager_url: str = DEFAULT_JOBMANAGER_URL,
+) -> float:
+    """Replace the TaskManager with a new process and wait until it offers `slots` slots.
+
+    PyFlink's Beam runner leaks direct memory in the TaskManager with every cancelled job
+    (its gRPC servers fail to close: "call already closed"). Measured on the pilot: the eighth
+    consecutive job could not start its Python harness, the TaskManager died with
+    "Cannot reserve ... direct buffer memory", and the job never processed a record. A new
+    JVM per run removes the leak and gives every run the same starting state. The old
+    TaskManager is stopped gracefully and the JobManager made to forget it first, so the
+    next job cannot be scheduled onto slots that no longer exist. Returns seconds taken.
+    """
+    started = time.perf_counter()
+    for command in (["docker", "stop", "-t", "30", container], ["docker", "start", container]):
+        if command[1] == "start":
+            _wait_for(
+                lambda: not taskmanagers(jobmanager_url),
+                timeout_s,
+                "the JobManager to drop the stopped TaskManager",
+            )
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        if result.returncode != 0:
+            raise FlinkClusterError(f"{' '.join(command)} failed: {result.stderr.strip()}")
+    _wait_for(
+        lambda: any(int(tm.get("freeSlots", 0)) >= slots for tm in taskmanagers(jobmanager_url)),
+        timeout_s,
+        f"a fresh TaskManager with {slots} free slots",
+    )
+    return time.perf_counter() - started
 
 
 def cancel_job(jid: str, jobmanager_url: str = DEFAULT_JOBMANAGER_URL) -> None:

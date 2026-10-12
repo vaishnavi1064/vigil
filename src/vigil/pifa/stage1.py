@@ -50,7 +50,7 @@ from vigil.pifa.inputs import read_windows, write_windows
 from vigil.pifa.observe import read_observations, write_observations
 from vigil.pifa.pipeline_run import PipelineRunConfig, run_through_pipeline
 from vigil.pifa.replay import write_ground_truth
-from vigil.pifa.run_meta import collect, config_hash, now_iso, write
+from vigil.pifa.run_meta import collect, config_hash, git_state, now_iso, write
 from vigil.pifa.signals import compute_signals
 from vigil.pifa.streams import clean_stream, write_stream_tables
 from vigil.pifa.traces import FaultTrace, UpstreamCrashInjector, apply_pipeline_crash
@@ -208,6 +208,7 @@ def run_condition(condition: Condition, *, out_root: Path, bootstrap: str, parti
     if condition.is_derived():
         return derive_pipeline_crash(condition, out_root=out_root)
     started = now_iso()
+    git = git_state()
     run_dir = out_root / condition.run_id
     t0 = anchor_now()
     stream = clean_stream(condition.data, t0_ms=t0)
@@ -229,6 +230,7 @@ def run_condition(condition: Condition, *, out_root: Path, bootstrap: str, parti
             condition.as_config(),
             seed=condition.run_seed,
             started=started,
+            git=git,
             extra={
                 "run_id": condition.run_id,
                 "t0_ms": t0,

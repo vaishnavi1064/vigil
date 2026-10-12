@@ -111,3 +111,40 @@ def test_unknown_keys_fail_loudly():
         build_matrix(_spec(grid=[{"data": ["d"], "faults": ["clean"], "speed": [1]}]))
     with pytest.raises(ValueError, match="not defined"):
         build_matrix(_spec(grid=[{"data": ["d"], "faults": ["nope"]}]))
+
+
+def _write_meta(run_dir, condition, delivered):
+    from vigil.pifa.run_meta import config_hash
+
+    run_dir.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "config_hash": config_hash(condition.as_config()),
+        "export": {"readings_delivered": delivered},
+    }
+    (run_dir / "run_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def test_resume_skips_only_a_finished_run_with_readings(tmp_path):
+    from vigil.pifa.matrix import run_is_done
+
+    condition = load_matrix(CONFIGS / "pilot.yaml").conditions[0]
+    run_dir = tmp_path / condition.run_id
+    assert not run_is_done(run_dir, condition)  # never made
+    run_dir.mkdir()
+    (run_dir / "stream.parquet").write_bytes(b"")
+    assert not run_is_done(run_dir, condition)  # partial: files but no run_meta.json
+    (run_dir / "run_meta.json").write_text("{not json", encoding="utf-8")
+    assert not run_is_done(run_dir, condition)  # unreadable
+    _write_meta(run_dir, condition, delivered=0)
+    assert not run_is_done(run_dir, condition)  # an empty capture is never done
+    _write_meta(run_dir, condition, delivered=52874)
+    assert run_is_done(run_dir, condition)
+
+
+def test_resume_refuses_a_finished_run_of_a_different_config(tmp_path):
+    from vigil.pifa.matrix import run_is_done
+
+    a, b = load_matrix(CONFIGS / "pilot.yaml").conditions[:2]
+    _write_meta(tmp_path / "r", b, delivered=10)
+    with pytest.raises(ValueError, match="different config"):
+        run_is_done(tmp_path / "r", a)

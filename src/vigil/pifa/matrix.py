@@ -172,6 +172,30 @@ class Matrix:
         return tasks
 
 
+def run_is_done(run_dir: Path, condition: Condition) -> bool:
+    """Whether a run directory holds a finished run of this condition, so resuming skips it.
+
+    Not done: no `run_meta.json`, one that cannot be read, or one recording zero delivered
+    readings -- an empty capture is a broken cluster, never a result (ADR-075). A finished run
+    of a *different* config is refused rather than overwritten.
+    """
+    from vigil.pifa.run_meta import config_hash
+
+    meta_path = run_dir / "run_meta.json"
+    if not meta_path.exists():
+        return False
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if meta.get("config_hash") != config_hash(condition.as_config()):
+        raise ValueError(
+            f"{run_dir} was made from a different config than the matrix now says; "
+            "move it aside or restore the config -- it is not overwritten silently"
+        )
+    return int((meta.get("export") or {}).get("readings_delivered") or 0) > 0
+
+
 def load_matrix(path: Path) -> Matrix:
     spec = yaml.safe_load(path.read_text(encoding="utf-8"))
     matrix = build_matrix(spec)
