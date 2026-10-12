@@ -100,7 +100,8 @@ it is.
 
 - **Confidence intervals**: percentile bootstrap over series, 2,000 resamples, 95 %.
 - **Paired tests**: CAAS with all components on against every other setting, paired by
-  series on pipeline-induced errors. Sign-flip permutation test (10,000 permutations) on the
+  series on pipeline-induced errors, each series' errors first averaged over the condition's
+  repeats (the series is the unit of independence; one test per question, not per repeat). Sign-flip permutation test (10,000 permutations) on the
   mean difference, with a bootstrap interval for the difference; Holm-adjusted across each
   group's comparisons.
 - **Repeats** (B-11): every aggregate's mean and standard deviation across a condition's

@@ -6,7 +6,7 @@ import math
 
 import pytest
 
-from vigil.pifa.analysis import against_floor
+from vigil.pifa.analysis import against_floor, paired
 from vigil.pifa.equivalence import compare, margin_for, tost
 
 
@@ -74,3 +74,15 @@ def test_a_condition_is_tested_against_the_floor_after_averaging_repeats_per_ser
     assert out["dup"]["excess_over_floor"] == 2.5 and out["dup"]["p_holm"] < 0.01
     assert out["quiet"]["excess_over_floor"] == 0.0 and out["quiet"]["p_value"] == 1.0
     assert out["dup"]["series"] == 12 and not math.isnan(out["dup"]["ci_low"])
+
+
+def test_caas_is_compared_once_per_condition_with_repeats_averaged_per_series():
+    rows = []
+    for s in range(10):
+        for repeat in range(3):
+            rows.append(_row("dup", f"s{s}", 4, repeat=repeat, mitigation="none"))
+            rows.append(_row("dup", f"s{s}", repeat % 2, repeat=repeat, mitigation="caas-PAS"))
+    (only,) = paired(rows)
+    assert (only["against"], only["series"]) == ("none", 10)
+    assert only["mean_error_difference"] == pytest.approx(1 / 3 - 4)
+    assert "repeat" not in only and only["p_holm"] < 0.01

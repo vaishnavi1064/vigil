@@ -411,17 +411,22 @@ def pareto(summary: list[dict]) -> list[dict]:
 
 
 def paired(per_series: list[dict]) -> list[dict]:
-    """CAAS (all components on) against every other setting, paired by series."""
-    groups: dict[tuple, dict[str, dict[str, float]]] = defaultdict(lambda: defaultdict(dict))
+    """CAAS (all components on) against every other setting, paired by series.
+
+    Repeats are averaged per series first: the series is the unit of independence (ADR-073),
+    and testing each repeat separately would multiply small tests of one question.
+    """
+    collected: dict[tuple, list[float]] = defaultdict(list)
     for r in per_series:
-        if r["is_reference"]:
-            continue
         err = pipeline_errors(r)
-        if err is None:
+        if r["is_reference"] or err is None:
             continue
-        groups[(r["condition"], r["repeat"], r["detector"])][r["mitigation"]][r["series_id"]] = err
+        collected[(r["condition"], r["detector"], r["mitigation"], r["series_id"])].append(err)
+    groups: dict[tuple, dict[str, dict[str, float]]] = defaultdict(lambda: defaultdict(dict))
+    for (condition, detector, mitigation, sid), errs in collected.items():
+        groups[(condition, detector)][mitigation][sid] = statistics.fmean(errs)
     out = []
-    for (condition, repeat, detector), by_mitigation in sorted(groups.items()):
+    for (condition, detector), by_mitigation in sorted(groups.items()):
         caas = next((m for m in by_mitigation if m.startswith("caas-PAS")), None)
         if caas is None:
             continue
@@ -436,7 +441,6 @@ def paired(per_series: list[dict]) -> list[dict]:
             out.append(
                 {
                     "condition": condition,
-                    "repeat": repeat,
                     "detector": detector,
                     "caas": caas,
                     "against": other,
