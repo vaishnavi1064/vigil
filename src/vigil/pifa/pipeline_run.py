@@ -23,6 +23,8 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from confluent_kafka import KafkaError, KafkaException
+
 from vigil.chaos.faults import FlinkTaskManagerKill, wait_until
 from vigil.delivery import DeliveryMode, consumer_isolation
 from vigil.ingest.publisher import PublishCounters, ReadingPublisher
@@ -30,7 +32,7 @@ from vigil.pifa import flink_cluster
 from vigil.pifa.delivery_check import ScoreDuplicateTally
 from vigil.pifa.injectors import Emission, balanced_partitions, kafka_partition
 from vigil.pifa.inputs import write_windows
-from vigil.pifa.kafka_topics import create_topics, delete_topics, partition_counts
+from vigil.pifa.kafka_topics import delete_topics, partition_counts, recreate_topics
 from vigil.pifa.observe import Observation, capture, write_observations
 from vigil.pifa.replay import ReplayStats, ScheduleReplayer
 
@@ -40,6 +42,38 @@ log = logging.getLogger("vigil.pifa.pipeline_run")
 class PipelineRunIncomplete(RuntimeError):
     """The pipeline did not process the whole schedule, so the run measures a broken
     cluster rather than the condition. Never exported as a result."""
+
+
+# Losses of the broker connection that a client recovers from on its own. The pilot lost one
+# mid-run with the broker healthy throughout (G-26); a probe that meets one waits and asks
+# again rather than discarding a run the pipeline completed.
+_TRANSIENT = frozenset({KafkaError._ALL_BROKERS_DOWN, KafkaError._TRANSPORT, KafkaError._TIMED_OUT})
+_PROBE_TRIES = 3
+_PROBE_SPACING_S = 20.0
+
+
+def _is_transient(exc: KafkaException) -> bool:
+    err = exc.args[0] if exc.args else None
+    return isinstance(err, KafkaError) and err.code() in _TRANSIENT
+
+
+def _with_retry(probe, what: str):
+    """Run one post-run broker probe, retrying a transient loss of the broker a bounded
+    number of times. Every probe here is a read that can be repeated from scratch, so a
+    retry cannot double-count. Exhausting the budget fails the run."""
+    for attempt in range(1, _PROBE_TRIES + 1):
+        try:
+            return probe()
+        except KafkaException as exc:
+            if not _is_transient(exc):
+                raise
+            if attempt == _PROBE_TRIES:
+                raise PipelineRunIncomplete(
+                    f"{what}: broker unreachable on {_PROBE_TRIES} tries "
+                    f"{_PROBE_SPACING_S:.0f} s apart: {exc}"
+                ) from exc
+            log.warning("%s: %s; try %d of %d", what, exc, attempt + 1, _PROBE_TRIES)
+            time.sleep(_PROBE_SPACING_S)
 
 
 _FLOORS = {
@@ -246,7 +280,11 @@ def _wait_for_drain(bootstrap: str, topic: str, idle_s: float, timeout_s: float 
     stable_since = time.monotonic()
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
-        total = sum(partition_counts(bootstrap, topic, f"pifa-drain-{int(time.time())}").values())
+        counts = _with_retry(
+            lambda: partition_counts(bootstrap, topic, f"pifa-drain-{int(time.time())}"),
+            f"drain probe on {topic}",
+        )
+        total = sum(counts.values())
         if total != last:
             last = total
             stable_since = time.monotonic()
@@ -283,15 +321,65 @@ def run_through_pipeline(
 
     kinds = ("readings", "scores", "observed", "windows")
     topics = {kind: f"pifa.{config.run_id}.{kind}" for kind in kinds}
-    create_topics(bootstrap, [topics["readings"], topics["scores"]], partitions)
     # One partition each for what the reader captures. The job's sinks write unkeyed
     # records, which Kafka's default partitioner spreads across partitions, and a reader
     # merging partitions then sees a channel's windows out of the order they fired --
     # measured: two inversions per channel on a clean run, enough to break score parity.
     # In a single partition each sink subtask's records keep their order, and every
     # channel's records come from one subtask.
-    create_topics(bootstrap, [topics["observed"], topics["windows"]], 1)
-    notes: list[str] = []
+    leftovers = recreate_topics(
+        bootstrap,
+        {
+            topics["readings"]: partitions,
+            topics["scores"]: partitions,
+            topics["observed"]: 1,
+            topics["windows"]: 1,
+        },
+    )
+    notes = [f"deleted topics left by an earlier attempt: {leftovers}"] if leftovers else []
+    try:
+        result, observations = _run_on_topics(
+            schedule,
+            config,
+            topics,
+            notes,
+            bootstrap=bootstrap,
+            partitions=partitions,
+            out_dir=out_dir,
+        )
+    except Exception as exc:
+        # A failed run's topics are kept, because they are the evidence of what went wrong;
+        # the next attempt deletes them before it starts.
+        note = _kept_topics_note(bootstrap, topics)
+        log.error("run %s failed; %s", config.run_id, note)
+        exc.add_note(note)
+        raise
+    if not config.keep_topics:
+        delete_topics(bootstrap, list(topics.values()))
+    return result, observations
+
+
+def _kept_topics_note(bootstrap: str, topics: dict[str, str]) -> str:
+    counts = []
+    for name in topics.values():
+        try:
+            counts.append(f"{name}={sum(partition_counts(bootstrap, name, 'pifa-count').values())}")
+        except Exception as exc:  # noqa: BLE001 - the note must not replace the failure it annotates
+            counts.append(f"{name}=? ({exc})")
+            break
+    return f"topics kept, records in each: {', '.join(counts)}"
+
+
+def _run_on_topics(
+    schedule: list[Emission],
+    config: PipelineRunConfig,
+    topics: dict[str, str],
+    notes: list[str],
+    *,
+    bootstrap: str,
+    partitions: int,
+    out_dir: Path,
+) -> tuple[PipelineRunResult, list[Observation]]:
     started = int(time.time() * 1000)
     jid = flink_cluster.submit_job(
         config.job_args(topics["readings"], topics["scores"], topics["observed"], topics["windows"])
@@ -352,11 +440,20 @@ def run_through_pipeline(
             received.windows,
             received.malformed,
         )
-        tally = _tally_scores(bootstrap, topics["scores"], config.delivery_mode)
+        tally = _with_retry(
+            lambda: _tally_scores(bootstrap, topics["scores"], config.delivery_mode),
+            f"score tally on {topics['scores']}",
+        )
         state = flink_cluster.checkpoints(jid)
         final_job_state = flink_cluster.job_detail(jid).get("state")
-        observed_partitions = partition_counts(bootstrap, topics["observed"], "pifa-count")
-        readings_partitions = partition_counts(bootstrap, topics["readings"], "pifa-count")
+        observed_partitions = _with_retry(
+            lambda: partition_counts(bootstrap, topics["observed"], "pifa-count"),
+            f"partition counts on {topics['observed']}",
+        )
+        readings_partitions = _with_retry(
+            lambda: partition_counts(bootstrap, topics["readings"], "pifa-count"),
+            f"partition counts on {topics['readings']}",
+        )
     finally:
         flink_cluster.cancel_job(jid)
 
@@ -434,23 +531,55 @@ def run_through_pipeline(
         ),
         encoding="utf-8",
     )
-    # Every send yields at least one observation, whatever its disposition (a dropped reading
-    # is observed as dropped), so fewer observations than sends means records were lost to
-    # the cluster, not to the condition. And with no kill configured the job must still be
-    # running at the end: an unplanned restart is a confound, not a fault under study.
-    if len(observations) < len(schedule):
+    check_complete(
+        config,
+        job_id=jid,
+        sends=len(schedule),
+        observations=len(observations),
+        final_job_state=final_job_state,
+        restores=state.restored,
+        detail=out_dir / "pipeline_run.json",
+    )
+    return result, observations
+
+
+def check_complete(
+    config: PipelineRunConfig,
+    *,
+    job_id: str,
+    sends: int,
+    observations: int,
+    final_job_state: str | None,
+    restores: int,
+    detail: Path,
+) -> None:
+    """Raise `PipelineRunIncomplete` unless the run processed exactly its own schedule.
+
+    Every send yields at least one observation, whatever its disposition (a dropped reading
+    is observed as dropped), so fewer observations than sends means records were lost to the
+    cluster, not to the condition. Without a kill, nothing re-delivers, so more observations
+    than sends means the reader saw records this run did not send -- a leftover topic (G-25)
+    -- and the run must fail even if the topic cleanup that prevents that was ever skipped.
+    And with no kill configured the job must still be running at the end: an unplanned
+    restart is a confound, not a fault under study.
+    """
+    if observations < sends:
         raise PipelineRunIncomplete(
-            f"run {config.run_id}: {len(observations)} observations for {len(schedule)} sends "
-            f"(job {jid} ended {final_job_state}); see {out_dir / 'pipeline_run.json'}"
+            f"run {config.run_id}: {observations} observations for {sends} sends "
+            f"(job {job_id} ended {final_job_state}); see {detail}"
         )
-    if not config.kills_at_virtual_ms and (final_job_state != "RUNNING" or state.restored):
+    if config.kills_at_virtual_ms:
+        return
+    if observations > sends:
         raise PipelineRunIncomplete(
-            f"run {config.run_id}: job {jid} was {final_job_state} with {state.restored} "
+            f"run {config.run_id}: {observations} observations for {sends} sends with no kill "
+            f"configured; records from outside this run were read; see {detail}"
+        )
+    if final_job_state != "RUNNING" or restores:
+        raise PipelineRunIncomplete(
+            f"run {config.run_id}: job {job_id} was {final_job_state} with {restores} "
             f"restores and no kill configured"
         )
-    if not config.keep_topics:
-        delete_topics(bootstrap, list(topics.values()))
-    return result, observations
 
 
 def _config_dict(config: PipelineRunConfig) -> dict:
@@ -464,6 +593,15 @@ def _tally_scores(bootstrap: str, topic: str, mode: DeliveryMode | str) -> Score
     from confluent_kafka import Consumer
 
     tally = ScoreDuplicateTally()
+    # Losing every broker reaches a consumer only as a client-level error while consume()
+    # returns nothing, which the idle exit below would take for the end of the topic and
+    # return a partial tally. It is raised instead, and `_with_retry` re-reads from the start.
+    lost: list[KafkaError] = []
+
+    def on_client_error(err: KafkaError) -> None:
+        if err.code() == KafkaError._ALL_BROKERS_DOWN:
+            lost.append(err)
+
     consumer = Consumer(
         {
             "bootstrap.servers": bootstrap,
@@ -471,6 +609,7 @@ def _tally_scores(bootstrap: str, topic: str, mode: DeliveryMode | str) -> Score
             "auto.offset.reset": "earliest",
             "enable.auto.commit": False,
             "isolation.level": consumer_isolation(mode),
+            "error_cb": on_client_error,
         }
     )
     consumer.subscribe([topic])
@@ -478,13 +617,18 @@ def _tally_scores(bootstrap: str, topic: str, mode: DeliveryMode | str) -> Score
     try:
         while idle < 10:
             messages = consumer.consume(num_messages=5_000, timeout=1.0)
+            if lost:
+                raise KafkaException(lost[0])
             if not messages:
                 idle += 1
                 continue
             idle = 0
             for m in messages:
-                if not m.error():
+                err = m.error()
+                if err is None:
                     tally.add(m.value())
+                elif err.code() != KafkaError._PARTITION_EOF:
+                    raise KafkaException(err)
     finally:
         consumer.close()
     return tally
