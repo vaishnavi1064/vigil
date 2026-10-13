@@ -12,72 +12,93 @@ eval ran on Northeastern Explorer, one V100-SXM2-32GB, because a 7B adapter does
 
 ---
 
-## 0. Resume here: the PIFA pilot, paused 2026-10-12 for a drive move
+## 0. Resume here: pilot Stage 1 done; next is Phase 11 part 2, then checkpoint 2
 
-Branch `pifa`. Code state: `d0f8241` (fresh TaskManager per run, empty captures fail, resume
-never skips an empty run -- ADR-075). Phase 11 part 1 is committed; the pilot has not produced
-a result; B-9 checkpoint 2 has not been reached.
+Branch `pifa`. Code state: `405a8b0`. Pilot Stage 1 is complete; nothing is scored; B-9
+checkpoint 2 has not been reached. **The architect's order:** Phase 11 part 2 (the SLURM and
+sync scripts) next, then checkpoint 2. Stage 2 (scoring) and the equivalence check have not
+started and are not to start before then.
 
 **Exactly where things stand**
 
-- Pilot Stage 1: **0 of 35 runs done** under the current protocol (`run_matrix.py plan` says
-  "0 already done"). `experiments/pifa/runs/pilot/` is empty.
-- The first attempt's nine run directories are in `experiments/pifa/runs/_discarded/pilot-attempt-1/`
-  (gitignored), with a `NOTE.md` giving each one's status: the empty repeat-1 reference (0 of
-  52,874 sends observed, 16 restores), the interrupted `u10-clean-eo-r1` (no `run_meta.json`),
-  and the seven repeat-0 runs -- complete (every send observed, no restores) but made before
-  ADR-075 on a TaskManager that leaked more with each job, so discarded to keep all five
-  repeats on one protocol (G-24). Moving those seven back into `runs/pilot/` would make resume
-  skip them.
+- Pilot Stage 1: **35 of 35 runs done** (`run_matrix.py plan` says "35 already done"), in
+  `experiments/pifa/runs/pilot/`.
+  - The **25 pipeline runs** (a reference plus `clean`/`dup5` under both delivery modes, five
+    repeats) were made at **`4c996f5`**, `git_dirty: false`, 2026-10-12 21:43 to 2026-10-13
+    01:47 UTC. Every one observed exactly its sends (52,874, or 55,518 with 5 % duplicates, all
+    2,644 re-sends flagged), with 0 restores, the job still RUNNING at the end, 0 duplicate
+    score windows and no notes. 341 to 357 s each.
+  - The **10 derived crash runs** were made at **`405a8b0`**. `crash-alo` re-delivers 40 / 36 / 36
+    readings at its three crashes, 112 per run: 4 per active channel, and none for
+    `560_YAHOO_id_10`, a 1,421-point series that has ended before crashes 2 and 3. Every copy is
+    flagged as a duplicate suspect and as in recovery, and no other reading is. Re-delivered
+    windows per run: 0, 15, 10, 10, 0. `crash-eo` re-delivers nothing.
+  - **Why two commits in one matrix is fine.** A derived run is computed from its reference's
+    exported streams after the fact (ADR-066), with no pipeline involved, so the commit that
+    matters for it is the one holding the derivation rule -- `405a8b0`, the rule the analysis
+    is meant to use. The commits in between change nothing a completed pipeline run captured:
+    `0b21e10` changes how a run's topics are set up, probed and checked, and all 25 already pass
+    its stricter check (observations equal sends exactly, and no leftover topic existed); the
+    other two change only the derivation. Each run's `run_meta.json` names its own commit.
+- Run 31 (`u10-clean-alo-r4`) failed once, at 23:56:15 UTC, when the host lost the broker
+  during its drain probe (G-26, cause unknown). Its topics held a complete capture; they were
+  deleted by hand before resuming, because a redo would have read them (G-25), and the redo at
+  `4c996f5` observed exactly 52,874 of 52,874.
+- Discarded, gitignored, each with a `NOTE.md`, under `experiments/pifa/runs/_discarded/`:
+  `pilot-attempt-1/` (G-24); `pilot-attempt-2-derived/`, the 10 derived runs under ADR-066's
+  wall-time span, which re-delivered 0, 0, 0, 90 and 203 readings per crash-alo run (G-28);
+  `pilot-attempt-3-derived/`, the 10 re-derived before ADR-077's stopped-channel amendment, 120
+  per run with 8 stale. Moving any of them back into `runs/pilot/` would make resume skip the
+  runs they replace.
 - Nothing scored, calibrated or analysed for the pilot. The equivalence matrix (B-12) has not
   started.
 - The 16 older directories at the top of `experiments/pifa/runs/` (`b10-*`, `p2-*`, `p3-*`,
   `p4-*`, `trace-*`) predate `run_meta.json`; their summaries are committed under
   `experiments/pifa/results/`, and no matrix reads them. Left in place.
-- Docker Desktop had already exited when the pause was requested, so the containers are stopped
-  but not removed: `docker compose --profile flink down` could not run without the daemon.
 
-**Once, after moving the repository to its new location**
+**After the move to `F:\projects\newp`** (2026-10-12; the first two will meet a fresh session)
 
-1. Re-point both editable installs; their `.pth` files name `E:\newp\src`, and if that copy still
-   exists they would import it silently. From the new repo root:
-   `.venv/Scripts/python.exe -m pip install -e . --no-deps` and
-   `.venv-bench/Scripts/python.exe -m pip install -e . --no-deps`; then check that
-   `.venv/Scripts/python.exe -c "import vigil; print(vigil.__file__)"` prints the new path.
-2. Start Docker Desktop, then `docker compose --profile flink down` and
-   `docker compose --profile flink up -d`. The compose project name is pinned (`name: vigil`), so
-   the old containers are found from the new location.
-3. `.venv/Scripts/python.exe -m pytest -p no:warnings` with the stack up. Last green full run:
-   971 passed, 2 skipped, after the TaskManager change; the resume check was added after Docker
-   Desktop exited and was verified by the unit suite only (895 passed).
+1. **git refuses to run in this repo** ("dubious ownership": F: does not record file
+   ownership), and Stage 1 needs it -- `tree_is_clean()` raises, and `run_meta.git_state()`
+   would record `git_sha: null`. Every command this session ran with `GIT_CONFIG_COUNT=1
+   GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=F:/projects/newp` in its environment. The
+   permanent fix, `git config --global --add safe.directory F:/projects/newp`, is the
+   architect's to make.
+2. `vigil-audit.ps1` and `vigil-audit.txt` (the pre-move storage audit) are untracked in the
+   repo root and listed in `.git/info/exclude`, because `git_state()` counts untracked files
+   and every run would otherwise record `git_dirty: true`. Any new untracked file does the
+   same, so nothing is written into the tree while Stage 1 runs; logs go outside it.
+3. Both venvs' editable installs point at `F:\projects\newp\src`; `HF_HOME`, `PIP_CACHE_DIR`,
+   `UV_CACHE_DIR` and Docker's data are on F:. Kafka is at `localhost:19092`.
+4. Full suite at `405a8b0` with the stack up, crash tests included: **997 passed** in 11 min 48 s
+   (975 after the move, plus the 22 tests added with ADR-076 and ADR-077).
 
-**Resume** (repo root, clean tree -- Stage 1 refuses uncommitted changes to tracked files):
+**Next** (repo root, clean tree):
 
-1. `.venv/Scripts/python.exe experiments/pifa/run_matrix.py plan experiments/pifa/configs/pilot.yaml`
-   -- expect "35 Stage-1 runs ... 0 already done".
-2. `.venv/Scripts/python.exe experiments/pifa/run_matrix.py stage1 experiments/pifa/configs/pilot.yaml`
-   -- about 2.5 h: 25 pipeline runs at about 345 s plus a 5 s TaskManager restart each, 10 derived
-   in seconds. Re-run the same command after any interruption; a failed run raises
-   `PipelineRunIncomplete`, writes no `run_meta.json`, and is redone. Keep the machine otherwise
-   idle: CPU load changes the pipeline's scheduling, which the repeats are measuring.
-3. Score: `.venv/Scripts/python.exe experiments/pifa/run_matrix.py score experiments/pifa/configs/pilot.yaml --detectors zscore zscore-point`,
-   then `.venv-bench/Scripts/python.exe experiments/pifa/run_matrix.py score experiments/pifa/configs/pilot.yaml --detectors chronos-bolt-tiny --device cuda`.
-4. `.venv/Scripts/python.exe experiments/pifa/run_matrix.py calibrate experiments/pifa/configs/pilot.yaml`,
-   then `... run_matrix.py analyze experiments/pifa/configs/pilot.yaml --figures`. In
-   `experiments/pifa/results/pilot/`, `effect.csv` answers "is the effect real" by the rule fixed
-   in EXPERIMENTS.md section 5, and `repeats.csv` is the B-11 variance.
-5. The equivalence check, about 6 h, mostly its 1x half: `run_matrix.py stage1`, `score` and
-   `calibrate` on `experiments/pifa/configs/equivalence.yaml`, then
+1. **Phase 11 part 2:** `sync_to_explorer.sh` and the SLURM scripts that run Stage 2 on
+   Explorer.
+2. **Checkpoint 2** (B-9): stop for review.
+3. Then, as the architect decides -- the commands, unchanged:
+   score with `.venv/Scripts/python.exe experiments/pifa/run_matrix.py score experiments/pifa/configs/pilot.yaml --detectors zscore zscore-point`
+   and `.venv-bench/Scripts/python.exe experiments/pifa/run_matrix.py score experiments/pifa/configs/pilot.yaml --detectors chronos-bolt-tiny --device cuda`;
+   then `run_matrix.py calibrate` and `run_matrix.py analyze ... --figures` on the same config.
+   In `experiments/pifa/results/pilot/`, `effect.csv` answers "is the effect real" by the rule
+   fixed in EXPERIMENTS.md section 5, and `repeats.csv` is the B-11 variance. The equivalence
+   check (about 6 h, mostly its 1x half) is `stage1`, `score` and `calibrate` on
+   `experiments/pifa/configs/equivalence.yaml`, then
    `.venv/Scripts/python.exe experiments/pifa/equivalence_check.py experiments/pifa/configs/equivalence.yaml`.
-6. Stop at checkpoint 2 with the pilot's effect table, its variance and the equivalence verdict.
+
+**Re-running Stage 1** for any matrix: re-run the same command after an interruption. A failed
+run raises, writes no `run_meta.json`, keeps its topics (named with their record counts in the
+failure note) and is redone; the redo deletes them first (ADR-076). Keep the machine otherwise
+idle: CPU load changes the pipeline's scheduling, which the repeats are measuring.
 
 **Known before resuming**: `crash-eo` keeps the clean run's window contents (ADR-066), so it can
 change detection delay but not which windows alert -- a null error effect there is expected by
 construction, not a finding. After checkpoint 2 (and 3): `full.yaml`, `multisensor.yaml`,
-`sync_to_explorer.sh` and the SLURM scripts, then Phases 12-13. `tests/test_lake.py` hangs on its
-Postgres connection until the 300 s timeout when the stack is down, rather than skipping
-(pre-existing). Line endings are mixed across tracked files (236 of 377 CRLF, from before PIFA);
-edits keep each file's own.
+then Phases 12-13. `tests/test_lake.py` hangs on its Postgres connection until the 300 s timeout
+when the stack is down, rather than skipping (pre-existing). Line endings are mixed across
+tracked files (236 of 377 CRLF, from before PIFA); edits keep each file's own.
 
 ---
 
@@ -130,6 +151,9 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
+| 2026-10-13 | `405a8b0` | **A stopped channel no longer re-delivers at a later crash.** Re-deriving the pilot's crash runs under the event-time span found that a finished series (`560_YAHOO_id_10`, 1,421 points) kept a frozen frontier and had its last 4 readings re-delivered at crashes 2 and 3 of every crash-alo run -- 120 copies instead of 112, 4 of them not marked as in recovery. A channel now joins a crash's span only if its frontier is within R of the fleet's (ADR-077 amendment, G-28). Re-derived: 40 / 36 / 36 per crash, 112 per run, every copy flagged as duplicate suspect and in recovery, no other reading flagged; crash-eo 0. |
+| 2026-10-13 | `66708b9` | **The derived at-least-once crash re-delivered a lottery, now the recorded dose.** ADR-066 applied the trace's 3.0 s replay span as 150 ms of wall time on the exactly-once reference, whose reader receives a whole commit about every 530 ms, so a crash re-delivered nothing or a commit: 0, 0, 0, 90 and 203 readings on the pilot's crash-alo runs, 390 on the discarded attempt. The span is now event time per channel, closed -- 4 readings per channel per crash, as recorded (32 over 8 channels) -- with windows chosen by firing watermark, strictly past the span's first reading's: that rule matched the job's own clock on 10,000 of 10,000 cases on the reference, where arrival order matched 65.8 % and `>=` took windows fired just before the span (ADR-077, G-28). Tested on a commit-batched fixture at every phase between commits; both tests fail against the old rule. |
+| 2026-10-13 | `0b21e10` | **Pilot Stage 1's 25 pipeline runs done at `4c996f5`, and a failure in the middle exposed two hazards.** Run 31 lost the broker for at least 10 s during its drain probe, with the broker healthy and no host event (G-26, unexplained), and the runner exited. Resuming as documented would have redone it on its own leftover topics -- `create_topics` accepted an existing topic, the reader and the job start from the earliest offset, and the completeness check only failed on a shortfall (G-25, G-27). The topics were deleted by hand, the redo observed exactly its sends, and the code now recreates a run's topics empty and proves it (end offsets 0) before the job starts, keeps a failed run's topics with their counts in the failure note, retries every post-run broker probe 3 times 20 s apart, and fails a kill-free run with more observations than sends (ADR-076). All 25 pipeline runs observed exactly their sends at `4c996f5`. |
 | 2026-10-11 | `d0f8241` | **PIFA Phase 11: the first pilot attempt failed, silently, and is discarded.** The eighth consecutive job on one TaskManager never processed a record -- PyFlink's Beam runner leaks TaskManager direct memory per cancelled job until the Python harness cannot start -- and the runner exported the empty run as a success. Every pipeline run now starts on a fresh TaskManager (about 5 s), a run with fewer observations than sends or an unplanned restart raises before anything is exported, `run_meta.json` records the commit at a run's start, and resuming treats a run with zero delivered readings as not done (ADR-075, G-24). The pilot is to be re-run whole under this protocol. Integration suite: 971 passed after the TaskManager change with the stack up; the resume check was added after Docker Desktop had exited and is covered by unit tests (895 passed). |
 | 2026-10-11 | `fde36d7` | **PIFA Phase 11, part 1: experiment matrices, the pilot and the equivalence check, configured before they run.** `vigil.pifa.matrix` expands one YAML file into Stage-1 conditions and numbered Stage-2 tasks; `experiments/pifa/run_matrix.py` runs plan, Stage 1, scoring, calibration and analysis, all resumable, refusing a changed config or a dirty tree (ADR-074). `configs/pilot.yaml`: ten Tuning series chosen by a rule, six conditions (clean and 5 % duplicates under both modes, and this pipeline's crash under both), 5 repeats, three detectors, seven mitigations; `clean-eo` is the noise floor, and the rule for calling an effect real is written into EXPERIMENTS.md before any pilot run exists. `configs/equivalence.yaml` and `equivalence_check.py`: the B-12 protocol with its open details fixed now (Welch TOST, one 1x threshold for both speeds). The floor comparison (`effect.csv`) is added to the metrics. No results yet. |
 | 2026-10-11 | `c22cf47` | **PIFA Phase 10: the metrics, and VUS-PR back as TSB-AD's own code.** `experiments/pifa/METRICS.md` defines, and `src/vigil/pifa/alerting.py`, `metrics.py`, `analysis.py` and `figures.py` implement: pipeline-induced false alarms and missed anomalies against the clean reference under the same detector, mitigation and threshold, misses split inside/outside faults; suppressed true anomalies; anomalies lost against `none`; version and incident flapping; CAAS retractions; time to first and to confirmed alert on the event-time frontier; point precision/recall, AUC-PR and VUS-PR; bootstrap intervals, paired sign-flip tests with Holm correction, across-repeat spread, and the Pareto front (ADR-073). VUS-PR is TSB-AD's code vendored from commit `ed74348e` and checked against the original: period estimate identical on all 870 TSB-AD-U series, VUS-PR identical on 60/60 cases, perfect detector exactly 1.0 (ADR-072, B-7; supersedes ADR-023 for this track). **The first end-to-end analysis found a defect**: score files written before Phase 7 had no decision times and silently produced no alerts for `none`; score files now carry a schema version in their resume hash, so a format change forces re-scoring. |
@@ -304,6 +328,8 @@ ADRs live in `docs/DECISIONS.md`. Design-phase ADR-001..008 predate this build.
 | 073 | Pipeline-induced errors are measured against the clean reference, per incident, on event-time offsets | PIFA 10 |
 | 074 | Experiment matrices, and the pilot's design | PIFA 11 |
 | 075 | Every pipeline run starts on a fresh TaskManager, and a run that lost records fails | PIFA 11 |
+| 076 | A run's topics are created empty and proven so, kept when it fails; post-run probes outlast a lost broker; completeness is two-sided | PIFA 11 |
+| 077 | A recorded crash's replay span is applied in event time, per channel; windows by the job's firing watermark (amended: stopped channels excluded) | PIFA 11 |
 
 ---
 
