@@ -12,12 +12,12 @@ eval ran on Northeastern Explorer, one V100-SXM2-32GB, because a 7B adapter does
 
 ---
 
-## 0. Resume here: pilot Stage 1 done; next is Phase 11 part 2, then checkpoint 2
+## 0. Resume here: checkpoint 2 -- pilot Stage 1 done, Phase 11 part 2 built, nothing on Explorer yet
 
-Branch `pifa`. Code state: `405a8b0`. Pilot Stage 1 is complete; nothing is scored; B-9
-checkpoint 2 has not been reached. **The architect's order:** Phase 11 part 2 (the SLURM and
-sync scripts) next, then checkpoint 2. Stage 2 (scoring) and the equivalence check have not
-started and are not to start before then.
+Branch `pifa`. Code state: `5e8d10e`. Pilot Stage 1 is complete and Phase 11 part 2 -- Stage 2
+on Explorer -- is built and tested without the cluster (ADR-078). **This is B-9 checkpoint 2:
+stop for review.** Nothing has been pushed to or submitted on Explorer, nothing is scored, and
+the equivalence check has not started; none of it starts without the architect's go-ahead.
 
 **Exactly where things stand**
 
@@ -70,23 +70,46 @@ started and are not to start before then.
    same, so nothing is written into the tree while Stage 1 runs; logs go outside it.
 3. Both venvs' editable installs point at `F:\projects\newp\src`; `HF_HOME`, `PIP_CACHE_DIR`,
    `UV_CACHE_DIR` and Docker's data are on F:. Kafka is at `localhost:19092`.
-4. Full suite at `405a8b0` with the stack up, crash tests included: **997 passed** in 11 min 48 s
-   (975 after the move, plus the 22 tests added with ADR-076 and ADR-077).
+4. Full suite at `5e8d10e` with the stack up, crash tests included: **1021 passed** in 11 min 47 s
+   -- 975 after the move, 22 added with ADR-076 and ADR-077, 24 with ADR-078 and G-29.
+5. `.env` holds `EXPLORER_HOST=login.explorer.northeastern.edu`, `EXPLORER_USER=chaughule.v`
+   and `EXPLORER_CPU_PARTITION=short` (architect, 2026-10-13); `.env.example` has the keys
+   blank. No Explorer SSH key or config exists on this machine, so the first push will ask
+   for authentication -- once, since each step is one session.
 
-**Next** (repo root, clean tree):
+**Phase 11 part 2, as built** (ADR-078). `experiments/pifa/sync_to_explorer.sh push|pull` -- one
+ssh session each; `experiments/pifa/slurm/` holds `setup_env.sbatch` (builds `~/vigilbench` on
+the CPU partition and runs `check_bench_env.py`), `check_fp16.sbatch` (V100 fp16 vs CPU fp32, its
+own job on `gpu-short`, 1 h), `score.sbatch` (one task) and `submit_score.sh` (one array per
+detector; `--gpu` for the full matrix). Code goes to `~/vigil-pifa-code`; runs, scores, logs
+and `HF_HOME` to `/scratch/$USER/vigil-pifa/`. **The pilot's foundation-model scores will be
+CPU fp32** -- the GPU nodes are fully allocated -- and every scored unit's marker records the
+commit and device that produced it. A unit now resumes on a hash of its run's content as well
+as its condition (G-29), so a re-derived run is re-scored.
 
-1. **Phase 11 part 2:** `sync_to_explorer.sh` and the SLURM scripts that run Stage 2 on
-   Explorer.
-2. **Checkpoint 2** (B-9): stop for review.
-3. Then, as the architect decides -- the commands, unchanged:
-   score with `.venv/Scripts/python.exe experiments/pifa/run_matrix.py score experiments/pifa/configs/pilot.yaml --detectors zscore zscore-point`
-   and `.venv-bench/Scripts/python.exe experiments/pifa/run_matrix.py score experiments/pifa/configs/pilot.yaml --detectors chronos-bolt-tiny --device cuda`;
-   then `run_matrix.py calibrate` and `run_matrix.py analyze ... --figures` on the same config.
-   In `experiments/pifa/results/pilot/`, `effect.csv` answers "is the effect real" by the rule
-   fixed in EXPERIMENTS.md section 5, and `repeats.csv` is the B-11 variance. The equivalence
-   check (about 6 h, mostly its 1x half) is `stage1`, `score` and `calibrate` on
-   `experiments/pifa/configs/equivalence.yaml`, then
-   `.venv/Scripts/python.exe experiments/pifa/equivalence_check.py experiments/pifa/configs/equivalence.yaml`.
+**Next, after review** -- each step only on the architect's word:
+
+1. On this machine, from the repo root with a clean tree (git must work here: item 1 above):
+   `bash experiments/pifa/sync_to_explorer.sh push experiments/pifa/configs/pilot.yaml`
+   -- the code at HEAD and the 35 pilot runs (128 MB) in one session.
+2. On the Explorer login node: `source ~/vigil-pifa-code/explorer.env && sbatch
+   --partition="$EXPLORER_CPU_PARTITION" ~/vigil-pifa-code/experiments/pifa/slurm/setup_env.sbatch`.
+   The log is `/scratch/$USER/vigil-pifa/scores/_logs/vigil-pifa-setup-<job>.out`; it ends
+   `~/vigilbench ready` or exits non-zero.
+3. Once setup has passed, optionally `sbatch ~/vigil-pifa-code/experiments/pifa/slurm/check_fp16.sbatch
+   experiments/pifa/configs/pilot.yaml` -- not needed for the pilot, needed before any `--gpu` run.
+4. `bash ~/vigil-pifa-code/experiments/pifa/slurm/submit_score.sh experiments/pifa/configs/pilot.yaml`
+   -- 21 tasks as three CPU arrays: z-score 0-6, point z-score 7-13, Chronos-Bolt-tiny 14-20
+   (about an hour per task, 3 h allowed). A task stopped at its limit resumes where it stopped
+   when resubmitted.
+5. Back here: `bash experiments/pifa/sync_to_explorer.sh pull experiments/pifa/configs/pilot.yaml`,
+   then `.venv/Scripts/python.exe experiments/pifa/run_matrix.py calibrate experiments/pifa/configs/pilot.yaml`
+   and `... run_matrix.py analyze experiments/pifa/configs/pilot.yaml --figures`. In
+   `experiments/pifa/results/pilot/`, `effect.csv` answers "is the effect real" by the rule fixed
+   in EXPERIMENTS.md section 5, and `repeats.csv` is the B-11 variance.
+6. The equivalence check (about 6 h of Stage 1, mostly its 1x half): `stage1` on
+   `experiments/pifa/configs/equivalence.yaml` here, Stage 2 the same way as the pilot, then
+   `calibrate` and `.venv/Scripts/python.exe experiments/pifa/equivalence_check.py experiments/pifa/configs/equivalence.yaml`.
 
 **Re-running Stage 1** for any matrix: re-run the same command after an interruption. A failed
 run raises, writes no `run_meta.json`, keeps its topics (named with their record counts in the
@@ -96,7 +119,8 @@ idle: CPU load changes the pipeline's scheduling, which the repeats are measurin
 **Known before resuming**: `crash-eo` keeps the clean run's window contents (ADR-066), so it can
 change detection delay but not which windows alert -- a null error effect there is expected by
 construction, not a finding. After checkpoint 2 (and 3): `full.yaml`, `multisensor.yaml`,
-then Phases 12-13. `tests/test_lake.py` hangs on its Postgres connection until the 300 s timeout
+then Phases 12-13. A push re-sends every run of a matrix (no rsync here), which is 128 MB for
+the pilot and will be much more for the full matrix. `tests/test_lake.py` hangs on its Postgres connection until the 300 s timeout
 when the stack is down, rather than skipping (pre-existing). Line endings are mixed across
 tracked files (236 of 377 CRLF, from before PIFA); edits keep each file's own.
 
@@ -151,6 +175,8 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
+| 2026-10-13 | `4640ad1`, `5e8d10e` | **PIFA Phase 11 part 2: Stage 2 on Explorer, built and tested without the cluster.** `sync_to_explorer.sh` pushes `git archive HEAD` (with a `COMMIT` file and the CPU partition) and a matrix's runs as one stream over one ssh session, and pulls scores and logs back the same way; `slurm/` builds `~/vigilbench` on the CPU partition and checks every pin and model, checks V100 fp16 against CPU fp32 as its own `gpu-short` job, and submits one array per detector from the new `run_matrix.py tasks`, which refuses while a Stage-1 run is missing. The pilot scores on CPU in fp32, because the GPU nodes are fully allocated; `--gpu` is there for the full matrix (ADR-078). Tested through a stand-in ssh and stand-in `module`, `conda` and `sbatch`: one connection per step, a push that keeps the previous tree and leaves scores alone, three CPU arrays for the pilot with explicit limits. Found by the tests: `load_matrix` needs a `Path` (two one-liners passed a string) and `git archive` does not put `--add-virtual-file` paths under `--prefix`. Locally, the environment check passed and the fp16 check on this laptop's RTX 3050 Ti gave a median relative difference of 0.025 % -- not a V100 number. Nothing pushed or submitted. |
+| 2026-10-13 | `425525b` | **Scores no longer outlive the run they scored.** A unit resumed on its run's condition hash, which a redone or re-derived run keeps, so scores from the pilot's first derivation would have been taken as current (G-29). The resume hash now covers the run's stream and windows content, and each unit's marker records the commit and device that scored it. Landed before any scoring. |
 | 2026-10-13 | `405a8b0` | **A stopped channel no longer re-delivers at a later crash.** Re-deriving the pilot's crash runs under the event-time span found that a finished series (`560_YAHOO_id_10`, 1,421 points) kept a frozen frontier and had its last 4 readings re-delivered at crashes 2 and 3 of every crash-alo run -- 120 copies instead of 112, 4 of them not marked as in recovery. A channel now joins a crash's span only if its frontier is within R of the fleet's (ADR-077 amendment, G-28). Re-derived: 40 / 36 / 36 per crash, 112 per run, every copy flagged as duplicate suspect and in recovery, no other reading flagged; crash-eo 0. |
 | 2026-10-13 | `66708b9` | **The derived at-least-once crash re-delivered a lottery, now the recorded dose.** ADR-066 applied the trace's 3.0 s replay span as 150 ms of wall time on the exactly-once reference, whose reader receives a whole commit about every 530 ms, so a crash re-delivered nothing or a commit: 0, 0, 0, 90 and 203 readings on the pilot's crash-alo runs, 390 on the discarded attempt. The span is now event time per channel, closed -- 4 readings per channel per crash, as recorded (32 over 8 channels) -- with windows chosen by firing watermark, strictly past the span's first reading's: that rule matched the job's own clock on 10,000 of 10,000 cases on the reference, where arrival order matched 65.8 % and `>=` took windows fired just before the span (ADR-077, G-28). Tested on a commit-batched fixture at every phase between commits; both tests fail against the old rule. |
 | 2026-10-13 | `0b21e10` | **Pilot Stage 1's 25 pipeline runs done at `4c996f5`, and a failure in the middle exposed two hazards.** Run 31 lost the broker for at least 10 s during its drain probe, with the broker healthy and no host event (G-26, unexplained), and the runner exited. Resuming as documented would have redone it on its own leftover topics -- `create_topics` accepted an existing topic, the reader and the job start from the earliest offset, and the completeness check only failed on a shortfall (G-25, G-27). The topics were deleted by hand, the redo observed exactly its sends, and the code now recreates a run's topics empty and proves it (end offsets 0) before the job starts, keeps a failed run's topics with their counts in the failure note, retries every post-run broker probe 3 times 20 s apart, and fails a kill-free run with more observations than sends (ADR-076). All 25 pipeline runs observed exactly their sends at `4c996f5`. |
@@ -330,6 +356,7 @@ ADRs live in `docs/DECISIONS.md`. Design-phase ADR-001..008 predate this build.
 | 075 | Every pipeline run starts on a fresh TaskManager, and a run that lost records fails | PIFA 11 |
 | 076 | A run's topics are created empty and proven so, kept when it fails; post-run probes outlast a lost broker; completeness is two-sided | PIFA 11 |
 | 077 | A recorded crash's replay span is applied in event time, per channel; windows by the job's firing watermark (amended: stopped channels excluded) | PIFA 11 |
+| 078 | Stage 2 runs on Explorer from a pushed archive, one ssh session per step; the pilot's foundation-model scores are CPU fp32 | PIFA 11 |
 
 ---
 
