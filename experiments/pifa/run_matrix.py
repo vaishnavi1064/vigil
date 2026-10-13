@@ -1,6 +1,7 @@
 """Run an experiment matrix: Stage 1 here, Stage 2 here or on Explorer, then the analysis.
 
     python experiments/pifa/run_matrix.py plan      experiments/pifa/configs/pilot.yaml
+    python experiments/pifa/run_matrix.py tasks     experiments/pifa/configs/pilot.yaml
     python experiments/pifa/run_matrix.py stage1    experiments/pifa/configs/pilot.yaml
     python experiments/pifa/run_matrix.py score     experiments/pifa/configs/pilot.yaml \
         [--task N | --detectors zscore ...] [--device cuda]
@@ -26,7 +27,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from vigil.pifa.matrix import Matrix, load_matrix, run_is_done
+from vigil.pifa.matrix import Matrix, array_ranges, load_matrix, run_is_done
 
 HERE = Path(__file__).resolve().parent
 OVERHEAD_S = 40  # job submission, drain and export, measured on the smoke runs
@@ -71,6 +72,30 @@ def plan(matrix: Matrix, root: Path) -> int:
     print(f"{len(tasks)} Stage-2 tasks (SLURM array 0-{len(tasks) - 1}):")
     for t in tasks:
         print(f"  {t.index:3d}  {t.label}")
+    return 0
+
+
+def tasks(matrix: Matrix, root: Path) -> int:
+    """The Stage-2 tasks as SLURM arrays for `slurm/submit_score.sh`: `matrix <name>`, then one
+    `task <detector> <input level> <array spec>` line per detector. Refuses while any Stage-1
+    run is missing under `root`, so a cluster never scores part of a matrix as if it were all."""
+    from vigil.pifa.scoring.detectors import build_detector
+
+    runs_dir, _, _ = dirs(matrix, root)
+    missing = [c.run_id for c in matrix.runs() if not existing(runs_dir / c.run_id, c)]
+    if missing:
+        print(
+            f"{len(missing)} Stage-1 runs missing under {runs_dir}, e.g. {missing[:3]}",
+            file=sys.stderr,
+        )
+        return 1
+    by_detector: dict[str, list[int]] = {}
+    for t in matrix.score_tasks():
+        by_detector.setdefault(t.detector, []).append(t.index)
+    print(f"matrix {matrix.name}")
+    for detector, indices in by_detector.items():
+        level = build_detector(detector).level
+        print(f"task {detector} {level} {array_ranges(indices)}")
     return 0
 
 
@@ -192,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    p.add_argument("step", choices=("plan", "stage1", "score", "calibrate", "analyze"))
+    p.add_argument("step", choices=("plan", "tasks", "stage1", "score", "calibrate", "analyze"))
     p.add_argument("config", type=Path)
     p.add_argument("--root", type=Path, default=HERE, help="parent of runs/, scores/, results/")
     p.add_argument("--allow-dirty", action="store_true")
@@ -212,6 +237,8 @@ def main(argv: list[str] | None = None) -> int:
     matrix = load_matrix(args.config)
     if args.step == "plan":
         return plan(matrix, args.root)
+    if args.step == "tasks":
+        return tasks(matrix, args.root)
     if args.step == "stage1":
         return stage1(matrix, args.root, allow_dirty=args.allow_dirty)
     if args.step == "score":

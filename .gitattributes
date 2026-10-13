@@ -1,0 +1,5 @@
+# Scripts that run under bash on Explorer must keep LF: `git archive`, which
+# sync_to_explorer.sh pushes, applies the checkout's line-ending conversion, and bash
+# stops at the first CR.
+*.sh text eol=lf
+*.sbatch text eol=lf

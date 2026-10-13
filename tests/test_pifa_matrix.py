@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from vigil.pifa.matrix import build_matrix, expand_fault_sets, load_matrix
+from vigil.pifa.matrix import array_ranges, build_matrix, expand_fault_sets, load_matrix
 from vigil.pifa.stage1 import reference_of
 
 CONFIGS = Path(__file__).resolve().parents[1] / "experiments" / "pifa" / "configs"
@@ -148,3 +148,19 @@ def test_resume_refuses_a_finished_run_of_a_different_config(tmp_path):
     _write_meta(tmp_path / "r", b, delivered=10)
     with pytest.raises(ValueError, match="different config"):
         run_is_done(tmp_path / "r", a)
+
+
+def test_task_indices_become_a_slurm_array_spec():
+    assert array_ranges([0, 1, 2, 3, 4, 5, 6]) == "0-6"
+    assert array_ranges([14, 7, 8, 20]) == "7-8,14,20"
+    assert array_ranges([3]) == "3"
+    # Detector-major numbering gives each detector of the pilot one contiguous array.
+    tasks = load_matrix(CONFIGS / "pilot.yaml").score_tasks()
+    by_detector: dict[str, list[int]] = {}
+    for t in tasks:
+        by_detector.setdefault(t.detector, []).append(t.index)
+    assert {d: array_ranges(ix) for d, ix in by_detector.items()} == {
+        "zscore": "0-6",
+        "zscore-point": "7-13",
+        "chronos-bolt-tiny": "14-20",
+    }

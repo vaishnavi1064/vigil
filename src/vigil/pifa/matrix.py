@@ -172,6 +172,21 @@ class Matrix:
         return tasks
 
 
+def array_ranges(indices: list[int]) -> str:
+    """Task indices as a SLURM `--array` spec: `[0, 1, 2, 5]` is `0-2,5`."""
+    parts: list[str] = []
+    ordered = sorted(set(indices))
+    start = prev = None
+    for i in ordered + [None]:
+        if start is not None and i == prev + 1:
+            prev = i
+            continue
+        if start is not None:
+            parts.append(str(start) if start == prev else f"{start}-{prev}")
+        start = prev = i
+    return ",".join(parts)
+
+
 def run_is_done(run_dir: Path, condition: Condition) -> bool:
     """Whether a run directory holds a finished run of this condition, so resuming skips it.
 
