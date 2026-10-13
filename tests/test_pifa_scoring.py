@@ -157,6 +157,63 @@ def test_scoring_resumes_and_rescoring_happens_only_when_the_inputs_change(tmp_p
     assert run_scoring(run, "zscore", out_root=tmp_path / "scores").series_scored == 1
 
 
+def test_a_redone_run_with_the_same_condition_but_new_content_is_scored_again(tmp_path):
+    # A re-derived crash run keeps its condition, so its config hash; only its content moves.
+    run = tmp_path / "run-r0"
+    run.mkdir()
+    rows = sequence_rows(20)
+    for r in rows:
+        r["series_id"] = r["channel"] = "only"
+
+    def export(rows):
+        pq.write_table(pa.Table.from_pylist(rows), run / "windows.parquet")
+        pq.write_table(
+            pa.table(
+                {"series_id": pa.array([], pa.string()), "arrival_index": pa.array([], pa.int64())}
+            ),
+            run / "stream.parquet",
+        )
+
+    export(rows)
+    (run / "run_meta.json").write_text(json.dumps({"config_hash": "same"}))
+    first = run_scoring(run, "zscore", out_root=tmp_path / "scores")
+    assert run_scoring(run, "zscore", out_root=tmp_path / "scores").series_skipped == 1
+    rows[7]["values"] = [v + 9.0 for v in rows[7]["values"]]
+    export(rows)
+    redone = run_scoring(run, "zscore", out_root=tmp_path / "scores")
+    assert (first.series_scored, redone.series_scored, redone.series_skipped) == (1, 1, 0)
+
+
+def test_every_scored_unit_names_the_commit_and_device_that_scored_it(tmp_path, monkeypatch):
+    from vigil.pifa import run_meta
+    from vigil.pifa.scoring import runner
+
+    run = tmp_path / "run-r0"
+    run.mkdir()
+    rows = sequence_rows(20)
+    for r in rows:
+        r["series_id"] = r["channel"] = "only"
+    pq.write_table(pa.Table.from_pylist(rows), run / "windows.parquet")
+    pq.write_table(
+        pa.table(
+            {"series_id": pa.array([], pa.string()), "arrival_index": pa.array([], pa.int64())}
+        ),
+        run / "stream.parquet",
+    )
+    (run / "run_meta.json").write_text(json.dumps({"config_hash": "c"}))
+    monkeypatch.setattr(runner, "code_commit", lambda: "f" * 40)
+    run_scoring(run, "zscore", out_root=tmp_path / "scores")
+    (marker,) = (tmp_path / "scores").rglob("*.done.json")
+    recorded = json.loads(marker.read_text())
+    assert (recorded["commit"], recorded["device"]) == ("f" * 40, "cpu")
+    # An archived tree on Explorer has no .git; the shipped COMMIT file names it instead.
+    monkeypatch.setattr(run_meta, "REPO", tmp_path)
+    monkeypatch.setattr(run_meta, "_git", lambda *args: None)
+    assert run_meta.code_commit() is None
+    (tmp_path / "COMMIT").write_text("a" * 40 + "\n")
+    assert run_meta.code_commit() == "a" * 40
+
+
 def test_thresholds_come_from_the_training_span_of_the_reference_only():
     rows = [{"start_ms": t, "end_ms": t + 10, "score": float(t)} for t in range(0, 1_000, 10)]
     th = calibrate(rows, detector="d", series_id="s", train_end_ms=500, q=0.5, min_units=10)

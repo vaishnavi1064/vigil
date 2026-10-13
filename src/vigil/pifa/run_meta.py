@@ -84,6 +84,17 @@ def now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def code_commit() -> str | None:
+    """The commit of the code that is running. `sync_to_explorer.sh` ships `git archive HEAD`
+    with a `COMMIT` file naming it, because the archive has no .git; that file is never
+    tracked, so where it exists it is the answer, and a checkout falls back to git."""
+    try:
+        shipped = (REPO / "COMMIT").read_text(encoding="utf-8").strip()
+    except OSError:
+        shipped = ""
+    return shipped or _git("rev-parse", "HEAD")
+
+
 def git_state() -> dict:
     """The commit and whether the tree was dirty -- taken when a run starts, because a run
     takes minutes and the tree can change under it."""

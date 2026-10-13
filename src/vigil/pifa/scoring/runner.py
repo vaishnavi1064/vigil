@@ -13,6 +13,7 @@ that is the raw pipeline output RQ1 measures.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from collections.abc import Callable
@@ -22,7 +23,7 @@ from pathlib import Path
 from vigil.pifa.export import read_table
 from vigil.pifa.inputs import FiredWindow, InputLevel, SequenceContexts, SequenceInput
 from vigil.pifa.observe import Observation
-from vigil.pifa.run_meta import config_hash
+from vigil.pifa.run_meta import code_commit, config_hash
 from vigil.pifa.scoring.detectors import SequenceSettings, build_detector
 
 # Bumped whenever the columns a score file carries change, so a resumed run never reuses a
@@ -53,6 +54,15 @@ class SeriesData:
     series_id: str
     windows: list[dict]  # windows.parquet rows, arrival order
     readings: list[dict]  # stream.parquet rows, arrival order
+
+
+def inputs_digest(run_dir: Path) -> str:
+    """SHA-256 over the bytes of what a detector reads from a run, in a fixed order."""
+    digest = hashlib.sha256()
+    for name in ("stream.parquet", "windows.parquet"):
+        digest.update(name.encode())
+        digest.update((run_dir / name).read_bytes())
+    return digest.hexdigest()
 
 
 def load_run(run_dir: Path) -> dict[str, SeriesData]:
@@ -234,18 +244,23 @@ def run_scoring(
         json.dumps({"mitigation": mitigation, "scoring_params": scoring_params}, indent=2),
         encoding="utf-8",
     )
+    # The run's condition hash alone would not do: a run that is redone, or a derived run
+    # re-derived under a corrected rule, keeps its condition and changes its content, and its
+    # old scores would be skipped as done. So the detector's inputs themselves are hashed.
     unit_hash = config_hash(
         {
             "schema": SCORE_SCHEMA_VERSION,
             "run_meta": json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8")).get(
                 "config_hash"
             ),
+            "inputs": inputs_digest(run_dir),
             "detector": detector_name,
             "mitigation": mitigation,
             "mitigation_params": scoring_params,
             "settings": {k: v for k, v in asdict(settings).items() if k != "timings_ms"},
         }
     )
+    commit = code_commit()
     scored = skipped = units = 0
     detector = None
     for series_id in sorted(data):
@@ -279,6 +294,9 @@ def run_scoring(
                     "units": len(rows),
                     "series_id": series_id,
                     "dropped_before_scoring": len(mitigation_obj.dropped),
+                    # Provenance, outside the hash: which code scored it, and where.
+                    "commit": commit,
+                    "device": settings.device,
                 }
             ),
             encoding="utf-8",
