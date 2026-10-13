@@ -12,12 +12,51 @@ eval ran on Northeastern Explorer, one V100-SXM2-32GB, because a 7B adapter does
 
 ---
 
-## 0. Resume here: checkpoint 2 -- pilot Stage 1 done, Phase 11 part 2 built, nothing on Explorer yet
+## 0. Resume here: Explorer work paused by the architect, 2026-10-13, after the pilot push
 
-Branch `pifa`. Code state: `5e8d10e`. Pilot Stage 1 is complete and Phase 11 part 2 -- Stage 2
-on Explorer -- is built and tested without the cluster (ADR-078). **This is B-9 checkpoint 2:
-stop for review.** Nothing has been pushed to or submitted on Explorer, nothing is scored, and
-the equivalence check has not started; none of it starts without the architect's go-ahead.
+Branch `pifa`. Pilot Stage 1 is complete and Phase 11 part 2 -- Stage 2 on Explorer -- is built
+and tested (ADR-078). After review the pilot was pushed and setup submitted; **then the
+architect paused the Explorer work and both jobs were cancelled.** Nothing is scored, and the
+equivalence check has not started.
+
+**The pause, exactly**
+
+- **Pushed** (one session, 45 s): commit **`4a11fd8`** (`4a11fd855cf4436ac62336fc9c1efbe14b59b3a5`)
+  to `~/vigil-pifa-code` on Explorer, with `explorer.env` = `EXPLORER_CPU_PARTITION=short`; and
+  the **35 pilot runs, 103 MB** (103,308,492 bytes here; 103,455,948 there, the difference
+  being exactly the 36 directory entries `du` counts) to
+  `/scratch/chaughule.v/vigil-pifa/runs/pilot/`, with empty `scores/pilot/`, `scores/_logs/pilot/`
+  and `hf/` beside it. Both are left as they are. ("128 MB" in earlier notes was disk usage on
+  F:, not content.)
+- **Cancelled, because the architect paused the work** -- not a failure of either job:
+  **11031203** `vigil-pifa-setup` on `short`, cancelled after 6 min 57 s while pip was
+  installing torch; **11031204** `vigil-pifa-fp16` on `gpu-short`, cancelled while still pending
+  on its `afterok:11031203` dependency, so it never started. `squeue -u $USER` showed only these
+  two before `scancel` and nothing after; no other job was touched. The setup log is
+  `/scratch/chaughule.v/vigil-pifa/scores/_logs/vigil-pifa-setup-11031203.out`.
+- **`~/vigilbench` is partially built** (5.6 GB: the conda env was created and pip was part way
+  through torch). **Do not trust it: delete it and build it again from scratch.**
+- `/scratch` may be purged while paused. If `~/vigil-pifa-code/COMMIT` or
+  `/scratch/chaughule.v/vigil-pifa/runs/pilot/` (35 directories) is missing, re-push -- about
+  45 s, one session.
+- `~/vigilrun` was never touched. It exists and has no subdirectories, so if it is meant to
+  hold the QLoRA environment it may not any more; not investigated.
+
+**Resume** -- on the architect's word, and stop for review before any scoring:
+
+1. Check what survived: `ssh login.explorer.northeastern.edu 'cat ~/vigil-pifa-code/COMMIT; ls /scratch/$USER/vigil-pifa/runs/pilot | wc -l; squeue -u $USER'`.
+   If either is missing: `bash experiments/pifa/sync_to_explorer.sh push experiments/pifa/configs/pilot.yaml`
+   here, with a clean tree. A re-push from a later commit replaces the tree, so COMMIT will name
+   that commit instead.
+2. On Explorer: `rm -rf ~/vigilbench` -- that path only, never `~/vigilrun`.
+3. Submit setup on `short` and the fp16 check on `gpu-short` after it, with `squeue -u $USER`
+   before and after:
+   `source ~/vigil-pifa-code/explorer.env`;
+   `setup=$(sbatch --parsable --partition="$EXPLORER_CPU_PARTITION" ~/vigil-pifa-code/experiments/pifa/slurm/setup_env.sbatch)`;
+   `sbatch --parsable --dependency=afterok:$setup ~/vigil-pifa-code/experiments/pifa/slurm/check_fp16.sbatch experiments/pifa/configs/pilot.yaml`.
+4. **Stop for review.** Show setup's verdict (its log ends `~/vigilbench ready`) and the fp16
+   check's numbers from `scores/_logs/pilot/fp16-check-<job>.json`. Scoring
+   (`slurm/submit_score.sh`) is not submitted until the architect has seen both.
 
 **Exactly where things stand**
 
@@ -58,12 +97,11 @@ the equivalence check has not started; none of it starts without the architect's
 
 **After the move to `F:\projects\newp`** (2026-10-12; the first two will meet a fresh session)
 
-1. **git refuses to run in this repo** ("dubious ownership": F: does not record file
-   ownership), and Stage 1 needs it -- `tree_is_clean()` raises, and `run_meta.git_state()`
-   would record `git_sha: null`. Every command this session ran with `GIT_CONFIG_COUNT=1
-   GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=F:/projects/newp` in its environment. The
-   permanent fix, `git config --global --add safe.directory F:/projects/newp`, is the
-   architect's to make.
+1. **git refused to run in this repo** ("dubious ownership": F: does not record file
+   ownership), and Stage 1 and the push need it -- `tree_is_clean()` raises, and
+   `run_meta.git_state()` would record `git_sha: null`. Stage 1 ran with `GIT_CONFIG_COUNT=1
+   GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=F:/projects/newp` in its environment;
+   since 2026-10-13 the architect has set `safe.directory` globally, and git works without it.
 2. `vigil-audit.ps1` and `vigil-audit.txt` (the pre-move storage audit) are untracked in the
    repo root and listed in `.git/info/exclude`, because `git_state()` counts untracked files
    and every run would otherwise record `git_dirty: true`. Any new untracked file does the
@@ -74,8 +112,8 @@ the equivalence check has not started; none of it starts without the architect's
    -- 975 after the move, 22 added with ADR-076 and ADR-077, 24 with ADR-078 and G-29.
 5. `.env` holds `EXPLORER_HOST=login.explorer.northeastern.edu`, `EXPLORER_USER=chaughule.v`
    and `EXPLORER_CPU_PARTITION=short` (architect, 2026-10-13); `.env.example` has the keys
-   blank. No Explorer SSH key or config exists on this machine, so the first push will ask
-   for authentication -- once, since each step is one session.
+   blank. Passwordless ssh is set up: `~/.ssh/config` maps `login.explorer.northeastern.edu` to
+   user `chaughule.v` with key `~/.ssh/explorer` (architect, 2026-10-13), so no step prompts.
 
 **Phase 11 part 2, as built** (ADR-078). `experiments/pifa/sync_to_explorer.sh push|pull` -- one
 ssh session each; `experiments/pifa/slurm/` holds `setup_env.sbatch` (builds `~/vigilbench` on
@@ -87,27 +125,19 @@ CPU fp32** -- the GPU nodes are fully allocated -- and every scored unit's marke
 commit and device that produced it. A unit now resumes on a hash of its run's content as well
 as its condition (G-29), so a re-derived run is re-scored.
 
-**Next, after review** -- each step only on the architect's word:
+**After the resume steps at the top, and only once the architect has reviewed setup and the
+fp16 check** -- each step on the architect's word:
 
-1. On this machine, from the repo root with a clean tree (git must work here: item 1 above):
-   `bash experiments/pifa/sync_to_explorer.sh push experiments/pifa/configs/pilot.yaml`
-   -- the code at HEAD and the 35 pilot runs (128 MB) in one session.
-2. On the Explorer login node: `source ~/vigil-pifa-code/explorer.env && sbatch
-   --partition="$EXPLORER_CPU_PARTITION" ~/vigil-pifa-code/experiments/pifa/slurm/setup_env.sbatch`.
-   The log is `/scratch/$USER/vigil-pifa/scores/_logs/vigil-pifa-setup-<job>.out`; it ends
-   `~/vigilbench ready` or exits non-zero.
-3. Once setup has passed, optionally `sbatch ~/vigil-pifa-code/experiments/pifa/slurm/check_fp16.sbatch
-   experiments/pifa/configs/pilot.yaml` -- not needed for the pilot, needed before any `--gpu` run.
-4. `bash ~/vigil-pifa-code/experiments/pifa/slurm/submit_score.sh experiments/pifa/configs/pilot.yaml`
+5. `bash ~/vigil-pifa-code/experiments/pifa/slurm/submit_score.sh experiments/pifa/configs/pilot.yaml`
    -- 21 tasks as three CPU arrays: z-score 0-6, point z-score 7-13, Chronos-Bolt-tiny 14-20
    (about an hour per task, 3 h allowed). A task stopped at its limit resumes where it stopped
    when resubmitted.
-5. Back here: `bash experiments/pifa/sync_to_explorer.sh pull experiments/pifa/configs/pilot.yaml`,
+6. Back here: `bash experiments/pifa/sync_to_explorer.sh pull experiments/pifa/configs/pilot.yaml`,
    then `.venv/Scripts/python.exe experiments/pifa/run_matrix.py calibrate experiments/pifa/configs/pilot.yaml`
    and `... run_matrix.py analyze experiments/pifa/configs/pilot.yaml --figures`. In
    `experiments/pifa/results/pilot/`, `effect.csv` answers "is the effect real" by the rule fixed
    in EXPERIMENTS.md section 5, and `repeats.csv` is the B-11 variance.
-6. The equivalence check (about 6 h of Stage 1, mostly its 1x half): `stage1` on
+7. The equivalence check (about 6 h of Stage 1, mostly its 1x half): `stage1` on
    `experiments/pifa/configs/equivalence.yaml` here, Stage 2 the same way as the pilot, then
    `calibrate` and `.venv/Scripts/python.exe experiments/pifa/equivalence_check.py experiments/pifa/configs/equivalence.yaml`.
 
@@ -175,6 +205,7 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
+| 2026-10-13 | (this commit) | **The pilot reached Explorer, and the Explorer work was then paused by the architect.** `4a11fd8` and the 35 pilot runs (103 MB) pushed in one passwordless session of 45 s; setup (11031203, `short`) and the fp16 check (11031204, `gpu-short`, `afterok`) submitted with the queue otherwise empty, then both cancelled at the architect's request -- setup 6 min 57 s in, the check never started. The pushed files stay; the half-built `~/vigilbench` is to be deleted and rebuilt on resume. Section 0 has the exact resume steps. |
 | 2026-10-13 | `4640ad1`, `5e8d10e` | **PIFA Phase 11 part 2: Stage 2 on Explorer, built and tested without the cluster.** `sync_to_explorer.sh` pushes `git archive HEAD` (with a `COMMIT` file and the CPU partition) and a matrix's runs as one stream over one ssh session, and pulls scores and logs back the same way; `slurm/` builds `~/vigilbench` on the CPU partition and checks every pin and model, checks V100 fp16 against CPU fp32 as its own `gpu-short` job, and submits one array per detector from the new `run_matrix.py tasks`, which refuses while a Stage-1 run is missing. The pilot scores on CPU in fp32, because the GPU nodes are fully allocated; `--gpu` is there for the full matrix (ADR-078). Tested through a stand-in ssh and stand-in `module`, `conda` and `sbatch`: one connection per step, a push that keeps the previous tree and leaves scores alone, three CPU arrays for the pilot with explicit limits. Found by the tests: `load_matrix` needs a `Path` (two one-liners passed a string) and `git archive` does not put `--add-virtual-file` paths under `--prefix`. Locally, the environment check passed and the fp16 check on this laptop's RTX 3050 Ti gave a median relative difference of 0.025 % -- not a V100 number. Nothing pushed or submitted. |
 | 2026-10-13 | `425525b` | **Scores no longer outlive the run they scored.** A unit resumed on its run's condition hash, which a redone or re-derived run keeps, so scores from the pilot's first derivation would have been taken as current (G-29). The resume hash now covers the run's stream and windows content, and each unit's marker records the commit and device that scored it. Landed before any scoring. |
 | 2026-10-13 | `405a8b0` | **A stopped channel no longer re-delivers at a later crash.** Re-deriving the pilot's crash runs under the event-time span found that a finished series (`560_YAHOO_id_10`, 1,421 points) kept a frozen frontier and had its last 4 readings re-delivered at crashes 2 and 3 of every crash-alo run -- 120 copies instead of 112, 4 of them not marked as in recovery. A channel now joins a crash's span only if its frontier is within R of the fleet's (ADR-077 amendment, G-28). Re-derived: 40 / 36 / 36 per crash, 112 per run, every copy flagged as duplicate suspect and in recovery, no other reading flagged; crash-eo 0. |
