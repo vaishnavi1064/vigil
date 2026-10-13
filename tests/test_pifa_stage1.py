@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from dataclasses import replace
+from pathlib import Path
 
 import pyarrow.parquet as pq
 import pytest
@@ -168,7 +170,8 @@ def alo_trace():
             CrashShape(
                 outage_ms=20_000,
                 replay_span_ms=4_000,
-                replayed_readings=0,
+                # 2 channels x 5 readings: a 4 s span from first to last at a 1 s interval.
+                replayed_readings=10,
                 catchup_ms=2_000,
                 steady_latency_ms=0,
             )
@@ -205,6 +208,126 @@ def test_an_exactly_once_crash_is_a_pause_with_nothing_redelivered():
     )
     assert not [f for f in out.faults if f.fault == "pipeline_crash_duplicate"]
     assert len(out.observations) == len(obs)
+
+
+AT_LEAST_ONCE_TRACE = Path(__file__).resolve().parents[1] / (
+    "experiments/pifa/traces/crash-at-least-once-1x.json"
+)
+
+
+def committed_run(n=400, channels=("a", "b", "c"), commit_ms=530, speedup=20):
+    """A clean exactly-once run as its reader receives it: one reading per channel per
+    second of event time, processed 50 ms apart in wall time, readable only when the next
+    commit lands -- every 530 ms, the pilot reference's median, which is not a multiple of
+    the processing step, so a commit's newest reading falls at every phase of the window
+    slide. The watermark trails by 5 s; a window ends every 10 s and fires on the advance
+    that passes its end, before the readings processed under that watermark."""
+    step_ms = 1_000 / speedup
+    emitted = []  # (operator_ms, order, kind, record) in the operator's processing order
+    for i in range(n):
+        wm = (i - 5) * 1_000
+        op = int(10_000 + i * step_ms)
+        if i >= 15 and (i - 5) % 10 == 0:
+            for ch in channels:
+                end = wm
+                ts = tuple(range(end - 30_000, end, 1_000))
+                emitted.append(
+                    (
+                        op - 1,
+                        len(emitted),
+                        "w",
+                        FiredWindow(
+                            ch,
+                            end - 30_000,
+                            end,
+                            "fire",
+                            0,
+                            ts,
+                            tuple(map(float, ts)),
+                            None,
+                            op - 1,
+                            wm,
+                            0,
+                            0,
+                            0,
+                        ),
+                    )
+                )
+        for ch in channels:
+            emitted.append(
+                (
+                    op,
+                    len(emitted),
+                    "o",
+                    Observation(ch, i + 1, i * 1_000, float(i), op, wm, "in", False, 0, 0, 0, 0, 0),
+                )
+            )
+    obs, wins = [], []
+    for index, (op, _, kind, rec) in enumerate(sorted(emitted, key=lambda e: (e[0], e[1]))):
+        delivered = (op // commit_ms + 1) * commit_ms
+        rec = replace(rec, delivered_ms=delivered, arrival_index=index)
+        (obs if kind == "o" else wins).append(rec)
+    return obs, wins
+
+
+def test_a_crash_re_delivers_the_recorded_dose_wherever_it_falls_between_commits():
+    trace = FaultTrace.load(AT_LEAST_ONCE_TRACE)
+    per_channel = trace.crashes[0].replayed_readings // trace.channels
+    obs, wins = committed_run()
+    # Every commit past the first few, so the watermark and the windows exist.
+    commits = sorted({o.delivered_ms for o in obs})[3:-1]
+    # Just after a commit, mid-way, and just before the next: the old wall-time span of
+    # 150 ms found records only in the first of these.
+    anchors = [c + offset for c in commits for offset in (1, 150, 250, 529)]
+    assert len(anchors) > 100
+    channels = {o.channel for o in obs}
+    for anchor in anchors:
+        out = apply_pipeline_crash(obs, wins, trace, speedup=20.0, anchors_wall_ms=[anchor])
+        dose = Counter(f.channel for f in out.faults if f.fault == "pipeline_crash_duplicate")
+        assert dose == dict.fromkeys(channels, per_channel), f"anchor {anchor}"
+        for ch in channels:
+            delivered = sorted(
+                o.event_ts_ms for o in obs if o.channel == ch and o.delivered_ms < anchor
+            )
+            redelivered = sorted(
+                f.event_ts_ms
+                for f in out.faults
+                if f.fault == "pipeline_crash_duplicate" and f.channel == ch
+            )
+            assert redelivered == delivered[-per_channel:]  # the newest, closed span
+
+
+def test_a_crash_re_delivers_exactly_the_windows_fired_while_its_span_was_processed():
+    trace = FaultTrace.load(AT_LEAST_ONCE_TRACE)
+    obs, wins = committed_run()
+    commits = sorted({o.delivered_ms for o in obs})[3:-1]
+    anchors = [c + offset for c in commits for offset in (1, 250)]
+    assert len(anchors) > 60
+    boundary_cases = re_delivered = 0
+    for anchor in anchors:
+        out = apply_pipeline_crash(obs, wins, trace, speedup=20.0, anchors_wall_ms=[anchor])
+        copies = Counter(w.key for w in out.windows)
+        got = {key for key, n in copies.items() if n == 2}
+        expected = set()
+        for ch in {o.channel for o in obs}:
+            seen = [o for o in obs if o.channel == ch and o.delivered_ms < anchor]
+            frontier = max(o.event_ts_ms for o in seen)
+            first = min(
+                (o for o in seen if o.event_ts_ms >= frontier - trace.crashes[0].replay_span_ms),
+                key=lambda o: o.event_ts_ms,
+            )
+            for w in wins:
+                if w.channel != ch or w.delivered_ms >= anchor:
+                    continue
+                # The job's own clock decides: fired after the span's first reading was
+                # processed. A window fired at that reading's watermark fired before it.
+                if w.operator_ms > first.operator_ms:
+                    expected.add(w.key)
+                elif w.watermark_ms == first.watermark_ms:
+                    boundary_cases += 1
+        assert got == expected, f"anchor {anchor}"
+        re_delivered += len(got)
+    assert re_delivered and boundary_cases  # both sides of the boundary were exercised
 
 
 def test_a_derived_pipeline_crash_run_exports_from_the_reference(tmp_path):

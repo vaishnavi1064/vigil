@@ -273,13 +273,17 @@ def apply_pipeline_crash(
     pipeline, on what a downstream reader received from a clean run, so no idleness or
     watermark race is introduced that the real crash would not have had. At each crash
     point A (a delivery time of the clean run) with shape (outage O, replay span R,
-    catch-up C), all converted from event time to the run's wall time by `speedup`:
+    catch-up C):
 
-      * every record delivered in [A - R, A) is delivered **again** after the outage --
-        readings and fired windows alike, byte-identical, as an at-least-once restore
-        re-emits what it had flushed (R is zero for an exactly-once trace);
-      * every record delivered in [A, A + O + C) is re-timed, in order, into
-        [A + O, A + O + C), after the re-deliveries;
+      * the stretch of stream the recorded restore re-emitted is delivered **again** after
+        the outage, byte-identical, as an at-least-once restore re-emits what it had
+        flushed (`_replayed_span`; nothing for an exactly-once trace). R stays in event
+        time: it was recorded at speed 1 and names the same stretch of stream at any
+        replay speed, while a wall-time span would depend on how the clean run's delivery
+        happened to be batched (ADR-077);
+      * every record delivered in [A, A + O + C), with O and C converted to the run's wall
+        time by `speedup`, is re-timed, in order, into [A + O, A + O + C), after the
+        re-deliveries;
       * every record from A on carries the next restart attempt, and a re-delivered copy
         carries no watermark, as a restored source has none until it re-advances.
 
@@ -310,25 +314,25 @@ def apply_pipeline_crash(
             if all(abs(a - b) >= 2 * footprint for b in anchors):
                 anchors.append(a)
         anchors_wall_ms = sorted(anchors)
-    # Each record becomes (delivered_ms, tiebreak, kind, record); tiebreak keeps order.
-    timeline = [(rec.delivered_ms, i, kind, rec) for i, (kind, rec) in enumerate(merged)]
+    # Each record becomes (delivered_ms, tiebreak, kind, record, is_copy); tiebreak keeps
+    # order, and a copy re-delivered by one crash is never re-delivered again by the next.
+    timeline = [(rec.delivered_ms, i, kind, rec, False) for i, (kind, rec) in enumerate(merged)]
     faults: list[FaultRecord] = []
     for n, a in enumerate(sorted(anchors_wall_ms)):
         shape = shapes[n % len(shapes)]
-        replay = shape.replay_span_ms / speedup
         start = a + shape.outage_ms / speedup
         stop = start + max(shape.catchup_ms / speedup, 1.0)
         episode = f"pipeline_crash-{n:04d}"
-        resend = [t for t in timeline if a - replay <= t[0] < a]
+        resend = _replayed_span(timeline, a, shape)
         held = [t for t in timeline if a <= t[0] < stop]
         queue = [("resend", t) for t in resend] + [("held", t) for t in held]
         held_ids = {id(t) for t in held}
         out = [t for t in timeline if id(t) not in held_ids]
-        for rank, (role, (when, tie, kind, rec)) in enumerate(queue):
+        for rank, (role, (when, tie, kind, rec, is_copy)) in enumerate(queue):
             new_when = int(start + rank * (stop - start) / max(len(queue), 1))
             if role == "resend":
                 rec = replace(rec, delivered_ms=new_when, watermark_ms=LONG_MIN)
-                out.append((new_when, tie + 0.5, kind, rec))
+                out.append((new_when, tie + 0.5, kind, rec, True))
                 if kind == "o":
                     faults.append(
                         FaultRecord(
@@ -343,7 +347,7 @@ def apply_pipeline_crash(
                         )
                     )
             else:
-                out.append((new_when, tie, kind, replace(rec, delivered_ms=new_when)))
+                out.append((new_when, tie, kind, replace(rec, delivered_ms=new_when), is_copy))
                 if kind == "o":
                     faults.append(
                         FaultRecord(
@@ -358,13 +362,56 @@ def apply_pipeline_crash(
                     )
         # From the crash on, records come from the restored attempt.
         timeline = [
-            (when, tie, kind, replace(rec, attempt=rec.attempt + 1) if when >= a else rec)
-            for when, tie, kind, rec in out
+            (when, tie, kind, replace(rec, attempt=rec.attempt + 1) if when >= a else rec, copy)
+            for when, tie, kind, rec, copy in out
         ]
     timeline.sort(key=lambda t: (t[0], t[1]))
     new_obs: list[Observation] = []
     new_windows: list = []
-    for index, (_, _, kind, rec) in enumerate(timeline):
+    for index, (_, _, kind, rec, _) in enumerate(timeline):
         rec = replace(rec, arrival_index=index)
         (new_obs if kind == "o" else new_windows).append(rec)
     return PipelineCrashResult(new_obs, new_windows, faults, list(anchors_wall_ms))
+
+
+def _replayed_span(timeline: list, anchor: float, shape: CrashShape) -> list:
+    """What an at-least-once restore at `anchor` re-emits, in delivery order.
+
+    Per channel, the readings delivered before the crash whose event time lies within the
+    replay span of the channel's delivered event-time frontier f -- the closed span
+    [f - R, f], because `measure_crash` measures R from the first re-delivered reading to
+    the last, so a span of 3 s at a 1 s interval is four readings -- and the windows the job
+    fired while processing them: those whose firing watermark is past the watermark the
+    earliest of those readings was processed under. A window fired at exactly that
+    watermark fired on the advance *before* the reading was processed, so it is not part
+    of the span; on the pilot's reference the strict rule matched the job's own processing
+    clock on 10,000 of 10,000 channel-crash cases, and arrival order did not (ADR-077).
+    A trace whose crash re-delivered nothing re-delivers nothing.
+    """
+    if shape.replayed_readings == 0:
+        return []
+    before = [t for t in timeline if t[0] < anchor and not t[4]]
+    frontier: dict[str, int] = {}
+    for _, _, kind, rec, _ in before:
+        if kind == "o":
+            frontier[rec.channel] = max(frontier.get(rec.channel, LONG_MIN), rec.event_ts_ms)
+
+    def in_span(rec: Observation) -> bool:
+        return frontier[rec.channel] - shape.replay_span_ms <= rec.event_ts_ms
+
+    earliest: dict[str, Observation] = {}
+    for _, _, kind, rec, _ in before:
+        if kind == "o" and in_span(rec):
+            seen = earliest.get(rec.channel)
+            if seen is None or rec.event_ts_ms < seen.event_ts_ms:
+                earliest[rec.channel] = rec
+    return [
+        t
+        for t in before
+        if (t[2] == "o" and in_span(t[3]))
+        or (
+            t[2] == "w"
+            and t[3].channel in earliest
+            and t[3].watermark_ms > earliest[t[3].channel].watermark_ms
+        )
+    ]
