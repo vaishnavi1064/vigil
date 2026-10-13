@@ -215,20 +215,26 @@ AT_LEAST_ONCE_TRACE = Path(__file__).resolve().parents[1] / (
 )
 
 
-def committed_run(n=400, channels=("a", "b", "c"), commit_ms=530, speedup=20):
+def committed_run(
+    n=400, channels=("a", "b", "c"), commit_ms=530, speedup=20, ends=None, lag_s=None
+):
     """A clean exactly-once run as its reader receives it: one reading per channel per
     second of event time, processed 50 ms apart in wall time, readable only when the next
     commit lands -- every 530 ms, the pilot reference's median, which is not a multiple of
     the processing step, so a commit's newest reading falls at every phase of the window
     slide. The watermark trails by 5 s; a window ends every 10 s and fires on the advance
-    that passes its end, before the readings processed under that watermark."""
+    that passes its end, before the readings processed under that watermark. A channel in
+    `ends` stops after that step, as a short series does; one in `lag_s` carries event
+    times that many seconds behind the fleet's."""
+    ends, lag_s = ends or {}, lag_s or {}
     step_ms = 1_000 / speedup
     emitted = []  # (operator_ms, order, kind, record) in the operator's processing order
     for i in range(n):
         wm = (i - 5) * 1_000
         op = int(10_000 + i * step_ms)
+        live = [ch for ch in channels if i <= ends.get(ch, n) and i >= lag_s.get(ch, 0)]
         if i >= 15 and (i - 5) % 10 == 0:
-            for ch in channels:
+            for ch in live:
                 end = wm
                 ts = tuple(range(end - 30_000, end, 1_000))
                 emitted.append(
@@ -253,13 +259,14 @@ def committed_run(n=400, channels=("a", "b", "c"), commit_ms=530, speedup=20):
                         ),
                     )
                 )
-        for ch in channels:
+        for ch in live:
+            k = i - lag_s.get(ch, 0)
             emitted.append(
                 (
                     op,
                     len(emitted),
                     "o",
-                    Observation(ch, i + 1, i * 1_000, float(i), op, wm, "in", False, 0, 0, 0, 0, 0),
+                    Observation(ch, k + 1, k * 1_000, float(k), op, wm, "in", False, 0, 0, 0, 0, 0),
                 )
             )
     obs, wins = [], []
@@ -295,6 +302,31 @@ def test_a_crash_re_delivers_the_recorded_dose_wherever_it_falls_between_commits
                 if f.fault == "pipeline_crash_duplicate" and f.channel == ch
             )
             assert redelivered == delivered[-per_channel:]  # the newest, closed span
+
+
+def crash_dose(obs, wins, anchor):
+    out = apply_pipeline_crash(
+        obs, wins, FaultTrace.load(AT_LEAST_ONCE_TRACE), speedup=20.0, anchors_wall_ms=[anchor]
+    )
+    return Counter(f.channel for f in out.faults if f.fault == "pipeline_crash_duplicate"), out
+
+
+def test_a_channel_that_ended_before_the_crash_re_delivers_nothing():
+    # "c" stops at step 100, as a short series does; the crash comes 200 s later.
+    obs, wins = committed_run(ends={"c": 100})
+    anchor = next(o.delivered_ms for o in obs if o.event_ts_ms == 300_000) + 1
+    dose, out = crash_dose(obs, wins, anchor)
+    assert dose == {"a": 4, "b": 4}
+    assert not [w for w in out.windows if w.channel == "c" and w.watermark_ms == LONG_MIN]
+
+
+def test_an_active_channel_lagging_the_fleet_still_re_delivers_exactly_its_span():
+    for lag in (1, 2):
+        obs, wins = committed_run(lag_s={"b": lag})
+        commits = sorted({o.delivered_ms for o in obs})[3:-1]
+        for anchor in [c + offset for c in commits for offset in (1, 250)]:
+            dose, _ = crash_dose(obs, wins, anchor)
+            assert dose == {"a": 4, "b": 4, "c": 4}, f"lag {lag} s, anchor {anchor}"
 
 
 def test_a_crash_re_delivers_exactly_the_windows_fired_while_its_span_was_processed():

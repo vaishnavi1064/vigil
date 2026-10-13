@@ -386,7 +386,10 @@ def _replayed_span(timeline: list, anchor: float, shape: CrashShape) -> list:
     watermark fired on the advance *before* the reading was processed, so it is not part
     of the span; on the pilot's reference the strict rule matched the job's own processing
     clock on 10,000 of 10,000 channel-crash cases, and arrival order did not (ADR-077).
-    A trace whose crash re-delivered nothing re-delivers nothing.
+    A trace whose crash re-delivered nothing re-delivers nothing, and a channel whose
+    frontier is more than R behind the fleet's -- a series that has ended, a source that has
+    stalled -- delivered nothing in the replayed stretch, so it re-delivers nothing either;
+    anchored on its own frozen frontier it would re-deliver readings processed long before.
     """
     if shape.replayed_readings == 0:
         return []
@@ -395,9 +398,16 @@ def _replayed_span(timeline: list, anchor: float, shape: CrashShape) -> list:
     for _, _, kind, rec, _ in before:
         if kind == "o":
             frontier[rec.channel] = max(frontier.get(rec.channel, LONG_MIN), rec.event_ts_ms)
+    if not frontier:
+        return []
+    fleet = max(frontier.values())
+    active = {ch for ch, f in frontier.items() if f >= fleet - shape.replay_span_ms}
 
     def in_span(rec: Observation) -> bool:
-        return frontier[rec.channel] - shape.replay_span_ms <= rec.event_ts_ms
+        return (
+            rec.channel in active
+            and frontier[rec.channel] - shape.replay_span_ms <= rec.event_ts_ms
+        )
 
     earliest: dict[str, Observation] = {}
     for _, _, kind, rec, _ in before:
