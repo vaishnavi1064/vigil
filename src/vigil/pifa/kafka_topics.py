@@ -25,7 +25,8 @@ def recreate_topics(
     reader both start from the earliest offset, so a topic left by a failed attempt would be
     read as part of the run that reuses its name -- and with no kill configured every extra
     record looks like a delivery (G-25). Leftovers are deleted first and creation waits until
-    the broker no longer lists them; then every partition's end offset must be 0. Returns the
+    the broker no longer lists them; then every partition's end offset must be 0, read once
+    the new partitions have leaders (within the same deadline as creation). Returns the
     leftovers that were removed.
     """
     admin = AdminClient({"bootstrap.servers": bootstrap})
@@ -68,10 +69,43 @@ def recreate_topics(
             raise RunTopicsError(f"created topics not yet listed by the broker: {names}")
         time.sleep(0.5)
     group = f"pifa-fresh-{int(time.time() * 1000)}"
-    written = {t: ends for t in names if any((ends := end_offsets(bootstrap, t, group)).values())}
+    written = {}
+    for topic in names:
+        ends = _settled_end_offsets(bootstrap, topic, group, deadline)
+        if any(ends.values()):
+            written[topic] = ends
     if written:
         raise RunTopicsError(f"new topics are not empty (end offsets per partition): {written}")
     return leftovers
+
+
+# A topic is listed before every one of its partitions has a leader the client can reach, and
+# a watermark request in that gap is refused. On 2026-11-03 that refusal stopped two of three
+# Stage-1 runs within a second of their topics being created. Only these two codes mean "not
+# settled yet"; anything else is a real fault and is raised as it was.
+_SETTLING = (KafkaError.NOT_LEADER_FOR_PARTITION, KafkaError.UNKNOWN_TOPIC_OR_PART)
+
+
+def _settled_end_offsets(bootstrap: str, topic: str, group: str, deadline: float) -> dict[int, int]:
+    """`end_offsets` for a just-created topic, waiting out leader election until `deadline`.
+
+    Waiting changes when the emptiness check is answered, never what it accepts: the offsets
+    returned are the broker's, and the caller still refuses any that are not 0.
+    """
+    delay = 0.1
+    while True:
+        try:
+            return end_offsets(bootstrap, topic, group)
+        except KafkaException as exc:
+            error = exc.args[0]
+            if error.code() not in _SETTLING:
+                raise
+            if time.monotonic() >= deadline:
+                raise RunTopicsError(
+                    f"{topic}: partition leaders not settled by the deadline ({error.name()})"
+                ) from exc
+            time.sleep(delay)
+            delay = min(delay * 2, 2.0)
 
 
 def create_topics(bootstrap: str, topics: list[str], partitions: int) -> None:

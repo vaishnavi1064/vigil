@@ -278,6 +278,87 @@ def test_a_new_topic_that_already_holds_records_stops_the_run_before_the_job_is_
     assert submitted == []
 
 
+# -- the emptiness probe waits out leader election, and nothing else ----------------------
+
+
+def not_settled(code: int) -> KafkaException:
+    return KafkaException(KafkaError(code))
+
+
+def refuse_first(fake: FakeBroker, monkeypatch, errors: list[KafkaException]) -> list[str]:
+    """Make the probe raise `errors`, in order, before answering as the fake broker would.
+    Returns the topic asked about on every call."""
+    calls: list[str] = []
+    pending = list(errors)
+
+    def probe(bootstrap, topic, group):
+        calls.append(topic)
+        if pending:
+            raise pending.pop(0)
+        return fake.end_offsets(bootstrap, topic, group)
+
+    monkeypatch.setattr(kafka_topics, "end_offsets", probe)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "code", [KafkaError.NOT_LEADER_FOR_PARTITION, KafkaError.UNKNOWN_TOPIC_OR_PART]
+)
+def test_a_probe_refused_while_partition_leaders_settle_is_retried_until_it_answers(
+    broker, monkeypatch, code
+):
+    fake = broker()
+    calls = refuse_first(fake, monkeypatch, [not_settled(code), not_settled(code)])
+    assert recreate_topics("b", RUN_TOPICS) == []
+    first, *rest = RUN_TOPICS
+    assert calls == [first] * 3 + rest  # two refusals, then one answer per topic
+
+
+def test_waiting_for_leaders_does_not_let_a_topic_with_records_through(broker, monkeypatch):
+    fake = broker(end_offset=17)
+    refuse_first(fake, monkeypatch, [not_settled(KafkaError.NOT_LEADER_FOR_PARTITION)])
+    with pytest.raises(RunTopicsError, match="not empty"):
+        recreate_topics("b", RUN_TOPICS)
+
+
+def test_any_other_probe_error_is_raised_at_once_rather_than_waited_out(broker, monkeypatch):
+    fake = broker()
+    calls = refuse_first(fake, monkeypatch, [broker_down()])
+    with pytest.raises(KafkaException) as raised:
+        recreate_topics("b", RUN_TOPICS)
+    assert raised.value.args[0].code() == KafkaError._ALL_BROKERS_DOWN
+    assert len(calls) == 1
+
+
+class _Clock:
+    """Stands in for `time` inside kafka_topics, so a deadline passes without waiting for it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def time(self) -> float:
+        return 1_700_000_000.0
+
+
+def test_leaders_that_never_settle_stop_the_run_naming_the_topic_and_the_error(broker, monkeypatch):
+    fake = broker()
+    clock = _Clock()
+    monkeypatch.setattr(kafka_topics, "time", clock)
+    refusals = [not_settled(KafkaError.NOT_LEADER_FOR_PARTITION) for _ in range(1_000)]
+    calls = refuse_first(fake, monkeypatch, refusals)
+    with pytest.raises(RunTopicsError, match=r"pifa\.r\.readings.*NOT_LEADER_FOR_PARTITION"):
+        recreate_topics("b", RUN_TOPICS)
+    # Given up at the creation deadline (15 s on this clock), not after the first refusal.
+    assert 1 < len(calls) < 1_000
+    assert 15.0 <= clock.now < 20.0
+
+
 @pytest.fixture
 def orchestration(monkeypatch):
     """`run_through_pipeline` around a stubbed run body, recording topic deletions."""
