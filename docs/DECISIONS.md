@@ -558,5 +558,128 @@
 **Alternatives:** rsync (not on this machine); a clone on Explorer (no remote exists, and a pushed .git would need `safe.directory` there as well); separate sessions for code and runs (rejected by the architect: a prompt per connection); GPU scoring for the pilot (no GPUs free, and moving some pilot tasks to fp16 later would put two numerics in one comparison); the fp16 check inside setup (rejected: setup would wait on the GPU queue); calibrate and analyze on Explorer as a dependent job (rejected: they are CPU-light, and results stay produced in one place); resuming on run_meta alone (rejected: a re-derived run keeps its condition hash; what the scores depend on is the inputs).
 **Consequences:** Tested without Explorer (`tests/test_pifa_explorer.py`). Through a stand-in ssh that runs the remote half locally: push and pull each use exactly one connection; the pushed tree carries HEAD's SHA and the partition; a second push keeps the previous tree, replaces the runs and leaves scores alone; pull brings scores and logs back; a blank setting stops the script before any connection. Against stand-in `module`, `conda` and `sbatch`: the pilot is submitted as three CPU arrays (0-6, 7-13, 14-20) with explicit wall times and log paths, `--gpu` moves only the sequence detector to a V100, and nothing is submitted while a Stage-1 run is missing. Every SLURM file starts from the anaconda module, uses no `srun` or `salloc`, names `~/vigilrun` only in comments, has LF endings and parses. Run here: `check_bench_env.py` passed in `.venv-bench` (15 pins; all five sequence models loaded and scored offline), and `check_fp16.py` on the pilot's `reference-3e2101c01b-r0` on this laptop's RTX 3050 Ti compared 1,179 windows at a median relative difference of 0.025 % and a rank correlation of 0.999998 with no fp16-only NaN -- consistent with ADR-067, and still not a V100 measurement. **Nothing has been pushed to or run on Explorer.** Costs: every push re-sends all of a matrix's runs (128 MB for the pilot), since without rsync nothing sends differences; the push guard relies on job names beginning `vigil-pifa`; and with `HF_HUB_OFFLINE=1` a model missing from `HF_HOME` fails its task instead of downloading.
 
+## ADR-079 - CAAS v2 — cadence-based expected count (A) and late penalty only while incomplete (C)
+
+**Status:** Proposed
+**Date:** 2026-11-03
+**Deciders:** Vaishnavi Chaughule (sole author). Moves to Accepted only after the pilot go/no-go.
+**Scope:** CAAS window signals and component 2. Detectors and the Flink pipeline are unchanged.
+
+> Nothing under "Decision" is built yet. Everything under "Context" was measured on 2026-11-03.
+
+### Context (built and measured)
+
+Smoke run `smoke-stall-r0` (commit `6a20735`, Tuning split, 2 TSB-AD-U series, 5 stalls of 60 s,
+30 s windows sliding every 10 s):
+
+- 5 of 565 interior windows were short (21-27 of 30 readings). The live signal reported
+  completeness 1.0 for all 5.
+- Windows lying fully inside a stall never fired. Example, stall-0001: 4 consecutive windows missing.
+- 26 of the 60 readings held in stall-0001 were dropped as late.
+- Cause: `expected_in_span` (signals.py:164-183) counts a reading as missing only when a later
+  sequence number has arrived. During a stall nothing arrives, so nothing counts as missing.
+- When the backlog is released, `u_late` is nonzero on 465 of 1022 stall versions and sits at
+  its 0.5 cap on 330 of them (11 first firings, 319 revisions), so tau_eff = 1.5 x tau on exactly
+  the windows where the delayed data, and any anomaly in it, first appears. All 465 overlap a
+  stall episode.
+- The CAAS horizon defaults to 30 s (caas/config.py:20); the smoke stall held readings for 60 s.
+- By contrast, `smoke-late-r0` flagged 166 of 166 short windows correctly. Late data is handled;
+  stalls are not.
+
+Evidence: docs/PIFA_PREP_NOTES.md (DRAFT), Task 3 section.
+
+### Decision
+
+Add two changes to CAAS, each behind its own switch. **Defaults keep today's behaviour**, so every
+existing result reproduces unchanged.
+
+#### (A) Cadence-based expected count: `expected_from_cadence` (default: false)
+- Per channel, estimate the reading interval causally from the last K delivered distinct readings
+  (median event-time spacing). Uses delivered records only, never fault logs or labels.
+- expected = max(reconciled expected, round(window_ms / cadence)).
+- Applied only after K readings have been seen and only when the cadence is stable
+  (spacing coefficient of variation <= `cadence_max_cv`). Otherwise falls back to today's count.
+- Effect: a window cut short by a stall reads as incomplete when it fires
+  (for example 24/30 -> completeness 0.8), so component 1 raises a provisional alert and waits.
+
+#### (C) Late penalty only while incomplete: `late_penalty_when_complete` (default: true)
+- When set to false, the `u_late` term applies only to versions that are not complete
+  (`is_complete` is false). A version complete by reconciliation is judged against the base tau,
+  however late its readings arrived.
+- Effect: once the backlog fills a window, an anomaly in it is judged at the normal bar.
+  Detection is delayed by the stall, not suppressed by it.
+
+A and C work as a pair: A tells CAAS to wait; C judges fairly once the wait ends.
+
+### Options Considered
+
+#### Option 1: A + C, separate switches (chosen)
+| Dimension | Assessment |
+|---|---|
+| Complexity | Low-Med: two signal/threshold changes in existing modules |
+| Cost | A changes completeness, which drives the C3 update gate, so C3-family runs need new forward passes |
+| Risk | Low: defaults preserve current behaviour |
+| Evaluability | High: 2 x 2 ablation isolates each change |
+
+**Pros:** fixes both observed problems; small; ablatable.
+**Cons:** A assumes a regular reporting rhythm; does not reveal windows that never fire.
+
+#### Option 2: (B) Missing-window signal
+Flag a slide-grid window that should have fired by the watermark but did not.
+
+**Pros:** the only option that makes never-fired windows visible.
+**Cons:** a new signal type, larger and riskier. **Deferred** until A + C is measured.
+
+#### Option 3: Lower `w_late` globally
+**Pros:** one-line change.
+**Cons:** also weakens the penalty while windows are genuinely incomplete, when it is justified. **Rejected.**
+
+#### Option 4: Change nothing, report only
+**Pros:** no new code.
+**Cons:** leaves a known suppression of anomalies on released data. **Rejected as the end state**;
+kept as the "before" baseline in the ablation.
+
+### Trade-off Analysis
+Option 1 addresses both measured failures (false "complete" before a stall, over-penalised windows
+after it) with the least new machinery, and every effect can be separated in the ablation.
+Option 2 covers the remaining gap but costs more and should only be added if A + C leave a
+measurable hole. The Task 2 coefficient corrections (duplicate term about 2x the derived inflation;
+missing term without null inflation) are a **separate ADR**, so each change can be ablated alone.
+
+### Consequences
+- **Easier:** stalls become visible at fire time for windows that fire short; anomalies in released
+  data are judged at the normal threshold.
+- **Harder:** two new parameters (K, `cadence_max_cv`), tuned on Tuning only.
+- **Threat to validity:** TSB-AD replay is perfectly regular (event time = index x interval), so A
+  will look better here than on irregular real sensors. Add a jittered-cadence check.
+- **Edges:** A can mark series-start and series-end windows incomplete. Warm-up of K readings and
+  the existing expire logic must cover them; check on the clean reference.
+- **Horizon:** C only helps if the backlog arrives within the CAAS horizon. A stall longer than the
+  horizon still loses those windows. Measure horizon vs stall length.
+- **Still invisible without B:** windows that never fire.
+
+### Validation plan (fixed before any code is written)
+Tuning split only. Freeze every parameter, then one run on Eva.
+
+- Ablation: {A off, A on} x {C off, C on}.
+- Stall-duration sweep: 15, 30, 60, 120 s, plus horizon vs stall length.
+- Acceptance criteria:
+  1. Clean reference: no additional windows flagged incomplete, apart from series-edge windows
+     (reported separately).
+  2. Stall runs: short windows flagged incomplete move from 0 toward the ground-truth count
+     (measured, not assumed).
+  3. Recall on anomalies inside stalled spans does not drop vs today's CAAS; detection delay
+     reported per stall length.
+  4. False-alarm rate on stall and late runs reported for all four ablation cells.
+- If a criterion fails, report it. Do not change the criteria after seeing Eva.
+
+### Action Items
+1. [ ] Commit this ADR as Proposed, after docs/PIFA_PREP_NOTES.md is committed.
+2. [ ] Pilot go/no-go. If go, change Status to Accepted.
+3. [ ] Implement A and C behind switches, with unit tests; defaults unchanged; full suite passes.
+4. [ ] Run the ablation and stall sweep on Tuning; tune K and `cadence_max_cv`; freeze.
+5. [ ] Write the separate ADR for the Task 2 coefficient corrections.
+6. [ ] Revisit Option 2 (B) after step 4.
+
 ---
 *Living log. Supersede, don't rewrite.*
