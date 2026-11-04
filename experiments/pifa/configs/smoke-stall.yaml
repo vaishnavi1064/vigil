@@ -1,0 +1,23 @@
+# Source stalls through the real pipeline, the only injector that produces incomplete windows
+# and one no config has used yet. Plumbing check, not a measurement: it has to show
+# windows_incomplete > 0. Same two series and pipeline settings as smoke-late.yaml, so the
+# two share one clean reference.
+name: smoke-stall
+seed: 20261011
+data:
+  dataset: tsb-ad-u
+  split: tuning
+  series:
+    - 003_NAB_id_3_WebService_tr_1362_1st_1462
+    - 004_NAB_id_4_Facility_tr_1007_1st_1437
+  max_points: 3000
+  interval_ms: 1000
+faults:
+  - type: stall
+    rate: 0.05
+    duration_ms: 60000
+    scope: source
+pipeline:
+  delivery_mode: at_least_once
+  late_policy: drop
+  speedup: 20

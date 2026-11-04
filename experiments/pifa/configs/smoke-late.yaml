@@ -1,0 +1,22 @@
+# Late readings through the real pipeline, which no matrix has exercised yet (the pilot is
+# duplicates and crashes only). Plumbing check before late data enters a matrix, not a
+# measurement. Two TSB-AD-U tuning series (the first two `limit: 2` selects, named here so
+# smoke-stall.yaml uses exactly the same pair and both share one clean reference).
+name: smoke-late
+seed: 20261011
+data:
+  dataset: tsb-ad-u
+  split: tuning
+  series:
+    - 003_NAB_id_3_WebService_tr_1362_1st_1462
+    - 004_NAB_id_4_Facility_tr_1007_1st_1437
+  max_points: 3000
+  interval_ms: 1000
+faults:
+  - type: late
+    rate: 0.05
+    delay: {kind: exponential, scale_ms: 9000, min_ms: 6000}
+pipeline:
+  delivery_mode: at_least_once
+  late_policy: drop
+  speedup: 20
