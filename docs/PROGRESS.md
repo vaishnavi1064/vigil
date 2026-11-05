@@ -12,11 +12,11 @@ eval ran on Northeastern Explorer, one V100-SXM2-32GB, because a 7B adapter does
 
 ---
 
-## 0. Resume here: pilot analysed, 2026-11-04 -- NO-GO under the rule set before viewing
+## 0. Resume here: pilot NO-GO (2026-11-04), B-check BUILD (2026-11-04)
 
 Branch `pifa`. The pilot (35 runs, 3 detectors, 7 mitigations) is scored, calibrated and
-analysed. Nothing after it has run: the equivalence check (B-12) has not started, and no
-full-matrix config exists.
+analysed. After it, only the B-check has run (subsection below): the equivalence check (B-12)
+has not started, and no full-matrix config exists.
 
 **Explorer** (reported by the architect, 2026-11-03; the commit is also verified locally, in all
 7,350 pulled score markers)
@@ -82,8 +82,62 @@ detectors (primary); the secondary reading pools the two delivery modes per faul
 - Tables: `experiments/pifa/results/pilot/effect.csv`, `repeats.csv`, `paired.csv` (no row with
   p_holm < 0.05), with `per_series.csv`, `summary.csv`, `pareto.csv`, `mitigation_cost.csv`.
 
-**Open, not started:** the equivalence check (B-12); `full.yaml` and `multisensor.yaml` (neither
-exists); ADR-079 (Proposed); the confluent-kafka bug; point-level CAAS (only the guard exists).
+### B-check (2026-11-04): is point-level CAAS worth building?
+
+Everything in this subsection is **VERIFIED** (command output on this machine), except where a
+line says otherwise.
+
+- **Config** `experiments/pifa/configs/bcheck.yaml`, committed as `77eefe7` before any of its
+  runs existed. The pilot's ten u10 series (6,000 points, 1 s interval), `at_least_once`,
+  `drop`, 20x, seed 20261011, one repeat. `late10`: 10 % of readings late, exponential delay
+  (scale 9,000 ms, min 6,000 ms). `stall10`: source stalls of 60 s covering 10 % of the sources'
+  combined span (5,280 readings held). Detectors `zscore` and `zscore-point`, mitigation `none`, CPU.
+- **Rule**, fixed in the config's header before any run, quoted:
+  ```
+  # Rule, per fault (late10, stall10), mitigation `none`, summed over the ten series:
+  #   E_point = zscore-point pipeline-induced errors, E_win = zscore pipeline-induced errors
+  #   (METRICS.md section 4: pipeline-induced false alarms + pipeline-induced missed anomalies).
+  #   BUILD point-level CAAS if, for at least one fault, E_point >= 3 and E_point >= 0.5 * E_win
+  #   (if E_win = 0, the first condition alone). Otherwise it goes to future work.
+  ```
+- **Reference reused from the pilot.** The condition's clean reference has the same full config
+  hash as the pilot's `reference-3e2101c01b-r0` (`edd94810...`; configs equal field by field),
+  so that run was copied byte-identical into `runs/bcheck/`; `runs/pilot/` was not modified.
+  Runs: `experiments/pifa/runs/bcheck/` (the reference, `u10-late10-alo-r0`,
+  `u10-stall10-alo-r0`). Scores: `experiments/pifa/scores/bcheck/`. Thresholds recalibrated on
+  the reference (q 0.99, all 10 `train_span`) are identical to the pilot's for both detectors.
+- **Stage 1** at `77eefe7`: late10 348 s, stall10 343 s; 0 restores, job RUNNING at the end,
+  52,874 observations each. Their `run_meta.json` says `git_dirty: true` because of the 19
+  untracked pilot PNGs; the tracked tree was clean, which is what Stage 1 checks.
+- **Verdict: BUILD.** late10: E_point 16 vs E_win 3 (16 >= 3 and 16 >= 1.5). stall10: E_point 4
+  vs E_win 4 (4 >= 3 and 4 >= 2). Both faults pass; one would have sufficed.
+- **Caveats, as facts:**
+  - All 20 point-level errors are false alarms. 0 pipeline-missed anomalies for either
+    detector under either fault, although 102 labelled readings were dropped under stall10 and
+    5 under late10; every affected anomaly the reference detected was still detected.
+  - late10: the 16 incidents (24 alerting readings) are on-time readings scored out of event
+    order, each within 0.05 of tau. 13 of the 16 are on `300_TODS` (tau 1.467; 271 of its 4,880
+    reference scores lie within 0.05 of tau). Rescoring the run's forwarded readings in
+    event-time order with the same detector removes all 16.
+  - stall10: the 4 incidents (33 alerting readings) are state drift after dropped readings. The
+    alerting readings are on time, none of them held by a stall; event-time sorting changes
+    nothing; the nearest dropped reading is 87 to 303 s earlier; scores sit up to 0.25 above the
+    reference's. **0 of the 33 carried any live reading-level signal** (late10: 6 of 24 had
+    `sequence_gap_before > 0`, none any other).
+  - Window level, zscore under stall10: 355 windows never fired against the reference, and all
+    80 short windows reported completeness 1.0 (the stall blind spot at scale).
+  - **One repeat only.** The pilot's floor (clean-eo, clean-alo) had 0 errors for both detectors
+    in all 5 repeats; the spread under late and stall faults is unmeasured.
+  - Outside the rule: without `300_TODS`, late10 would be 3 vs 3 (still passes) and stall10 1
+    (fails).
+- Computed in memory with the repo's metric functions (`evaluate_series`, `baseline_units`,
+  `episodes`, `PointZScore`); the scripts and their output stayed in the session scratchpad.
+
+### Open, not started
+
+The equivalence check (B-12); `full.yaml` and `multisensor.yaml` (neither exists); ADR-079
+(Proposed); the confluent-kafka bug; **point-level CAAS: decided to build (B-check verdict
+BUILD); design ADR not yet written; only the guard exists.**
 
 ### Superseded: the 2026-10-13 pause, kept for the record
 
@@ -283,6 +337,13 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
+| 2026-11-04 | `77eefe7` | **B-check config, committed before any run.** `configs/bcheck.yaml`: late10 and stall10 on the pilot's u10, at-least-once, `drop`, 20x, one repeat, zscore and zscore-point under `none`, with the BUILD / FUTURE-WORK rule for point-level CAAS in its header. Result: **BUILD** (late10 16 vs 3, stall10 4 vs 4; section 0). |
+| 2026-11-04 | `117a401` | **Window-level CAAS refuses point rows; point-level CAAS cells reported as n/a.** `decide()` raises when none of its rows is a window kind, and the analysis reports RAW x caas cells as `n/a: point-level CAAS not implemented`, outside the paired, floor, Pareto and cost tables. Five new tests; full suite 1031 passed. |
+| 2026-11-04 | `a387c78` | **Pilot verdict recorded: NO-GO** under the rule set before viewing. No condition REAL for any detector (lowest p_holm 0.161, zscore-point dup5); pilot CSVs committed, PNGs not. Found on the way: zscore-point under caas-PAS raised no alerts in any condition. |
+| 2026-11-03 | `ef3aeaf` | **ADR-079 (Proposed): CAAS v2**, a cadence-based expected count (A) and the late penalty only while incomplete (C), each behind a switch with today's behaviour as default. Nothing implemented. |
+| 2026-11-03 | `14a4120` | **PIFA prep notes (DRAFT)**, `docs/PIFA_PREP_NOTES.md`: what the aggregate z-score scores, the CAAS threshold set against the inflation theory, the late and stall smoke runs, the stall blind spot (5 of 5 short windows report completeness 1.0), split counts for the pilot's selection rule. |
+| 2026-11-03 | `6a20735` | **The pre-run topic probe waits out partition leaders settling.** `NOT_LEADER_FOR_PARTITION` and `UNKNOWN_TOPIC_OR_PART` are retried with backoff inside the 15 s deadline; the probe had stopped 2 of 3 Stage-1 attempts that day. 4 of the 5 new tests fail against the old code; full suite 1026 passed. |
+| 2026-11-03 | `f26779b` | **Smoke configs for late and stall faults**, two Tuning series sharing one reference. Result: smoke-late 171 incomplete windows; smoke-stall 0 incomplete windows despite 300 held readings, the stall blind spot. |
 | 2026-10-13 | (this commit) | **The pilot reached Explorer, and the Explorer work was then paused by the architect.** `4a11fd8` and the 35 pilot runs (103 MB) pushed in one passwordless session of 45 s; setup (11031203, `short`) and the fp16 check (11031204, `gpu-short`, `afterok`) submitted with the queue otherwise empty, then both cancelled at the architect's request -- setup 6 min 57 s in, the check never started. The pushed files stay; the half-built `~/vigilbench` is to be deleted and rebuilt on resume. Section 0 has the exact resume steps. |
 | 2026-10-13 | `4640ad1`, `5e8d10e` | **PIFA Phase 11 part 2: Stage 2 on Explorer, built and tested without the cluster.** `sync_to_explorer.sh` pushes `git archive HEAD` (with a `COMMIT` file and the CPU partition) and a matrix's runs as one stream over one ssh session, and pulls scores and logs back the same way; `slurm/` builds `~/vigilbench` on the CPU partition and checks every pin and model, checks V100 fp16 against CPU fp32 as its own `gpu-short` job, and submits one array per detector from the new `run_matrix.py tasks`, which refuses while a Stage-1 run is missing. The pilot scores on CPU in fp32, because the GPU nodes are fully allocated; `--gpu` is there for the full matrix (ADR-078). Tested through a stand-in ssh and stand-in `module`, `conda` and `sbatch`: one connection per step, a push that keeps the previous tree and leaves scores alone, three CPU arrays for the pilot with explicit limits. Found by the tests: `load_matrix` needs a `Path` (two one-liners passed a string) and `git archive` does not put `--add-virtual-file` paths under `--prefix`. Locally, the environment check passed and the fp16 check on this laptop's RTX 3050 Ti gave a median relative difference of 0.025 % -- not a V100 number. Nothing pushed or submitted. |
 | 2026-10-13 | `425525b` | **Scores no longer outlive the run they scored.** A unit resumed on its run's condition hash, which a redone or re-derived run keeps, so scores from the pilot's first derivation would have been taken as current (G-29). The resume hash now covers the run's stream and windows content, and each unit's marker records the commit and device that scored it. Landed before any scoring. |
@@ -466,10 +527,32 @@ ADRs live in `docs/DECISIONS.md`. Design-phase ADR-001..008 predate this build.
 | 076 | A run's topics are created empty and proven so, kept when it fails; post-run probes outlast a lost broker; completeness is two-sided | PIFA 11 |
 | 077 | A recorded crash's replay span is applied in event time, per channel; windows by the job's firing watermark (amended: stopped channels excluded) | PIFA 11 |
 | 078 | Stage 2 runs on Explorer from a pushed archive, one ssh session per step; the pilot's foundation-model scores are CPU fp32 | PIFA 11 |
+| 079 | CAAS v2: cadence-based expected count (A) and late penalty only while incomplete (C) -- **Proposed**, nothing built | PIFA (Proposed) |
 
 ---
 
 ## 5. Next up
+
+The current PIFA plan, in the architect's order (2026-11-04). **Every item is PLANNED: none of
+it is built or run.**
+
+1. **(a) Point-level CAAS** -- PLANNED. A design ADR (Proposed) with a pre-registered dev
+   criterion, then the build: each component behind its own switch, tests, a `point-reorder`
+   baseline, and a dev evaluation on Tuning only.
+2. **(b) ADR-080, "why we continue after NO-GO"** -- PLANNED. A power calculation, a new
+   pre-registered rule, R = 2 repeats, more series.
+3. **(c) MATRIX v2 and `full.yaml`; an Apptainer spike; the equivalence check (B-12)** --
+   PLANNED.
+4. **(d) CAAS v2 A + C (ADR-079, Proposed); an ADR for the Task 2 coefficient fix; a CALM-style
+   buffer; organic backpressure** -- PLANNED.
+5. **(e) Small fixes** -- PLANNED. Make the `confluent_kafka` import lazy (Stage 2 imports it
+   through `matrix` -> `stage1` -> `pipeline_run`); log the pre-run probe's retries.
+6. **(f) Target: PVLDB Vol. 20, EA&B** -- PLANNED. Abstract Feb 25, paper Mar 1, 2027 (dates as
+   given by the architect; not checked here).
+
+### Superseded: pre-PIFA next steps (kept for the record)
+
+Everything below was section 5 until 2026-11-04 and is kept unedited.
 
 **B-3 is done and the fine-tune won.** Trained on Northeastern Explorer and scored against both
 baselines on the 300 held-out hard cases: **97.7% exact-match against 20.0% and 0.0%**, forbidden
