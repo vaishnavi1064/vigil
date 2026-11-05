@@ -681,5 +681,116 @@ Tuning split only. Freeze every parameter, then one run on Eva.
 5. [ ] Write the separate ADR for the Task 2 coefficient corrections.
 6. [ ] Revisit Option 2 (B) after step 4.
 
+## ADR-081 - Point-level CAAS: provisional-then-settle, trailing cadence completeness, event-order protection
+
+**Status:** Proposed
+**Date:** 2026-11-05
+**Deciders:** the architect (Vaishnavi Chaughule). Drafted by the implementer. Moves to Accepted only on the architect's review; no code is written before then.
+**Scope:** CAAS for RAW (point-level) detectors, and one new baseline mitigation, `point-reorder`. Window-level CAAS, the detectors and the Flink pipeline are unchanged.
+**Number:** ADR-080 is reserved by `docs/PROGRESS.md` section 5 (b), "why we continue after NO-GO", so this is ADR-081.
+
+> Nothing under "Decision" is built yet. Everything under "Context" was measured on 2026-11-04 and 2026-11-05.
+
+### Context (built and measured)
+
+B-check: config `77eefe7`, runs `experiments/pifa/runs/bcheck/`, scores `experiments/pifa/scores/bcheck/`. Tuning split, the pilot's ten u10 series, at-least-once, `drop`, 20x, one repeat (`docs/PROGRESS.md` section 0).
+
+- Verdict **BUILD** under the rule fixed before the runs: late10 E_point 16 vs E_win 3; stall10 E_point 4 vs E_win 4.
+- All 20 point-level pipeline errors are false alarms. 0 pipeline-missed anomalies for either detector under either fault.
+- **late10 is an order effect.** The 16 incidents (24 alerting readings) are on-time readings scored out of event order, each within 0.05 of tau; 13 of the 16 are on `300_TODS` (tau 1.467; 271 of its 4,880 reference scores lie within 0.05 of tau). Rescoring the run's forwarded readings in event-time order with the same `PointZScore` removes all 16, and its scores then equal the reference's to within 0.01.
+- **stall10 is a gap effect.** The 4 incidents (33 alerting readings) are on-time readings, none of them held by a stall. Within-channel arrival order is already event order there, so sorting changes nothing. The detector's state lacks the dropped readings -- the nearest 87 to 303 s before the alert -- and its scores sit up to 0.25 above the reference's. **0 of the 33 carried any live reading-level signal** (`duplicate_suspect`, `sequence_gap_before`, `behind_watermark`, `recovery_in_progress`); in late10, 6 of 24 had `sequence_gap_before > 0` and none any other.
+- **Duplicates.** Pilot `u10-dup5-eo`, zscore-point, `none`: 18 pipeline false alarms and 0 misses in each of the 5 repeats; under `dedup-perfect`, 0.
+- The pilot's point rows under window-level CAAS reached no decision; since `117a401`, `decide()` refuses them and the analysis reports the cell as n/a.
+- Checked for this design on live fields only, no CAAS outcome computed, on the reference, late10, stall10 and pilot `u10-dup5-eo-r0` respectively: forwarded readings that arrived when the series' delivered watermark already stood at or past their event time + 30 s, **0 of 52,874 / 52,640 / 50,703 / 55,518**; within-channel event-time inversions among forwarded readings 0 / 5,052 / 0 / 2,515; `duplicate_suspect` readings 0 / 0 / 0 / 2,644.
+- DERIVED: the point z-score's decayed reference (decay 0.995) has an effective memory of 1 / (1 - 0.995) = 200 updates (`docs/PIFA_PREP_NOTES.md` section 1).
+
+### Decision
+
+When the detector is RAW, `caas` runs a **point path** instead of the window path: three components, each behind its own switch in `CAASConfig`, all defaulting to on. Window-level CAAS keeps its behaviour, its scoring parameters, its output directories and its decisions exactly; the new settings enter only the point path.
+
+**Inputs (leakage rule).** The point path reads only live fields of `stream.parquet`: event time, seq, value, arrival index, watermark, disposition and the reading-level signals. It never opens `labels.parquet` or `faults.parquet`. It scores the readings a RAW detector sees today, the forwarded dispositions (`in`, `partial`, `refire`, `revised`), and takes its clock from every delivered row's watermark.
+
+**Clock and settling.** Per series, the settle frontier is the running maximum of the delivered `watermark_ms` in arrival order -- the reader-side windows' clock (ADR-069). A reading at event time t **settles** at the first arrival at which the frontier reaches t + `horizon_ms` (CAAS's existing default, 30 s), so readings settle in event-time order. Scoring emits two kinds of version per forwarded reading: `arrive`, at its arrival, and `settle`, at its settle moment (the arrival index of the row that moved the frontier past it). A reading whose slot has not settled when the stream ends has no `settle` version. A reading whose slot has already settled when it arrives is scored, decided and folded at its arrival; under `drop` with the default horizon a forwarded reading cannot arrive that late (DERIVED: it is in at least one open window, so the watermark is below t + 30 s), and on the four dev runs none did (Context).
+
+**Settled state.** One detector state per series, folded at settle moments, in event-time order, over the readings settled so far. A `settle` version is scored against this state immediately before its own reading is folded. Copies with the same event time are ordered by arrival; a copy's versions join its original's unit, keyed (channel, event time) as baseline alerting keys points, and the unit is decided at its first `settle` version.
+
+**P1 `point_provisional` -- provisional, then settle.** The decision over one unit's versions in arrival order is window-level component 1's rule, with `settle` in the role of the version that completes the window:
+- an `arrive` version that clears its threshold raises `provisional`;
+- the first `settle` version decides: `confirm` if it clears its threshold, `retract` if not; if no provisional was raised and it clears, `alert`, raised and confirmed at the settle frontier;
+- a provisional whose reading never settles stays provisional and is counted as unsettled (`experiments/pifa/METRICS.md` section 2).
+
+With P1 off, each unit is decided once, at its first `arrive` version, and `settle` versions are ignored. DERIVED: with P1 on, the confirmed set is exactly the set of units whose first `settle` score clears its threshold; arrival scores change only what is raised early.
+
+**P2 `point_trailing` -- trailing cadence completeness and the adaptive threshold.**
+- Cadence: per channel, c is the median spacing between consecutive distinct event times among the first `point_cadence_warmup` (default 120) distinct forwarded event times delivered, sorted. Learned from delivered event times only. Until it is learned, u_point = 0.
+- For a version of a reading at t decided at moment m: expected E = min(W, floor((t - t_first) / c)) slots in the trailing span [t - W * c, t), with t_first the channel's earliest forwarded event time delivered by m; present P = distinct forwarded event times in that span delivered by m; trailing completeness = 1 if E = 0, else min(1, P / E).
+- u_point = w_missing * (1 - trailing completeness); tau_eff = tau * (1 + kappa * u_point), with CAAS's existing `w_missing` (1.0) and `kappa` (1.0). With P2 off, tau_eff = tau.
+- W = `point_trailing_n`, default **200**: the point z-score's effective memory (Context), because a missing reading biases the reference for as long as the reference remembers it.
+- Every version is judged against its own tau_eff, as window-level component 2 does. On a complete span u_point = 0, so the clean operating point is the calibrated one. E, P and the trailing completeness are computed during scoring and stored on each version.
+
+**P3 `point_protect` -- event-order protection.** With P3 on, a reading whose live `duplicate_suspect` is set (its channel, seq and event time were delivered before) never folds, and `arrive` versions are scored against the settled state: nothing folds out of event order, and nothing folds before it settles. With P3 off, `arrive` versions are scored against a second, live state folded at arrival, in arrival order, every copy included -- exactly as under `none` -- and the settled state folds every copy too.
+
+**Ablation identity.** With P1, P2 and P3 all off, the point path's scores and alerts are exactly `none`'s; a test pins it. Only P3, `horizon_ms`, `point_trailing_n` and `point_cadence_warmup` change what is scored; P1 and P2 are decision settings over the same scored versions, so settings differing only there share one scoring run, as in ADR-070.
+
+**Baseline `point-reorder` (new mitigation).** RAW detectors only; a window-level detector raises. Readings are held until their slot settles, by the same clock and horizon, then scored and folded in event-time order, every copy included, and each is decided once, at settle, against tau. No provisional alerts, no adaptive threshold, no de-duplication. Its scores equal the point path's `settle` versions with P3 off (DERIVED; a test pins it), so it isolates what reordering alone buys.
+
+**Output and analysis.** Point-CAAS rows carry kind `arrive` or `settle`, the trailing-completeness fields and the usual decision frontier. The analysis decides them with a point-level decision process, not `decide()`, under its own label; `decide()` keeps refusing point rows; the `n/a: point-level CAAS not implemented` status is removed for RAW x caas cells. Threshold-free metrics take each unit's last decided version (`settle` with P1 on, `arrive` with it off), with the adaptive scale divided out as METRICS.md section 8 says.
+
+### Options Considered
+
+#### Option 1: P1 + P2 + P3, separate switches, plus `point-reorder` (chosen)
+| Dimension | Assessment |
+|---|---|
+| Complexity | Medium: a second scoring path for RAW detectors and one decision process |
+| Cost | Point z-score scoring is cheap: 1.6 s per 10-series run on CPU, measured in the B-check |
+| Risk | Low for existing results: no window-level code path or parameter changes |
+| Evaluability | High: a 2^3 ablation, and `point-reorder` separates reordering from the rest |
+
+#### Option 2: reordering alone as the method
+**Pros:** removes the late10 mechanism by construction. **Cons:** blind to gaps -- under stall10 sorting changes nothing -- and to duplicates. Kept as the baseline the method must not lose to.
+
+#### Option 3: suppress alerts on readings that carry a live signal
+**Cons:** 0 of 33 stall10 alerting readings and 6 of 24 late10 ones carried a signal, so it could act on at most 6 of the 57. **Rejected.** (The existing `gate` already does this for points.)
+
+#### Option 4: fold dropped readings from the reader's side output
+The reader-side window baselines and window-level CAAS build windows from every delivered row, dropped ones included (ADR-069); doing the same here would remove the stall10 gap at its source.
+**Cons:** the point detector would no longer see what the pipeline forwarded, which is what `none` and every RAW baseline measure, and it would hide the gap P2 exists to price. **Not chosen by the implementer; open for the architect** (next section).
+
+### Choices made here that the architect has not ruled on
+1. Forwarded readings only; Option 4 not taken.
+2. A provisional is raised against the version's own tau_eff, not the base tau -- the window-level rule. It changes what is raised early, not what is confirmed.
+3. A unit not provisional at arrival but clearing at settle raises `alert` at settle -- the window-level rule for a version that completes an open window. Without it, a reading that clears only under event order could never alert.
+4. A reading arriving after its slot settled is decided and folded at arrival, not re-inserted with a rebuilt state. It did not occur on the dev runs.
+5. Defaults, fixed here and not tuned: W 200, cadence warm-up 120, horizon 30 s, kappa 1, w_missing 1.
+
+### Pre-registered dev criterion (verbatim, fixed before any result exists)
+
+> On Tuning runs bcheck late10 + stall10 and pilot u10-dup5-eo-r0, detector zscore-point,
+> point-level CAAS "earns its place" if ALL of:
+>  (1) pipeline errors(caas) < pipeline errors(none) on late10 AND on stall10;
+>  (2) pipeline errors(caas) <= pipeline errors(point-reorder) on at least one of them;
+>  (3) caas adds 0 pipeline-missed anomalies vs none, summed over all three runs.
+> Median confirmation delay vs none and vs point-reorder is reported as a cost, not a criterion.
+
+Applied with every default, each run against its clean reference scored the same way (`reference-3e2101c01b-r0`, shared by all three runs), with that reference's calibration (identical to the pilot's). Pipeline errors as in METRICS.md section 4.
+
+**What it can and cannot show, stated before the result.** The design was written after the B-check facts were known and the criterion is evaluated on the same runs, so it can show that the mechanism does what it was built to do there, not that it generalises -- that is the Eva evaluation's job (ADR-071). Two parts are close to determined by construction (DERIVED, not measured): P1 confirms on `settle` scores, which on these runs are the event-time-order rescoring that removed all 16 late10 false alarms, so (1) on late10 largely checks the implementation against that counterfactual; and on late10 caas and `point-reorder` confirm on the same scores, differing only through P2 and P3, so (2) is likely met there with equality. stall10 is where the outcome is not settled in advance: sorting changes nothing there, so it rests on P2.
+
+### Consequences
+- **Easier:** point detectors get CAAS's provisional/confirm/retract and adaptive threshold, and the pilot's n/a cells get a method.
+- **Harder:** every confirmed point alert waits for its slot to settle, about `horizon_ms` plus the watermark lag -- roughly 38 s at the defaults (30 s + the 8.0 s lag at 20x, ADR-058; DERIVED) -- reported as a cost against `none` and `point-reorder`. Readings in a series' last horizon cannot confirm.
+- **Threat to validity:** P2 raises tau after a gap for as long as W expected readings, so a real anomaly just after a stall is judged at a higher bar; criterion (3) watches for it. TSB-AD replay has a perfectly regular cadence, so the cadence estimate is easier here than on real sensors (as for ADR-079 A).
+- **Unchanged:** window-level CAAS -- code paths, parameters, output directories and the pilot's analysis.
+
+### Validation plan (fixed before any code is written)
+- Unit tests per component, each shown to fail against the pre-change code: provisional confirm and retract on an out-of-order arrival; trailing completeness dropping after a stall and raising tau_eff; a duplicate never folding; `point-reorder` equal to event-order scoring; all-off equal to `none`; a leakage test that the point path never opens `labels.parquet` or `faults.parquet`. Full suite.
+- Dev evaluation: zscore-point under `none`, `point-reorder` and `caas` on the three bcheck runs (into `scores/bcheck/`) and on the pilot's `reference-3e2101c01b-r0` and `u10-dup5-eo-r0` (into a new `scores/bcheck-dup/`, never `scores/pilot/`). Reported per run and mitigation: pipeline false alarms, pipeline missed, recovered, median confirmation delay, provisionals raised / confirmed / retracted. The criterion applied mechanically: EARNS or DOES-NOT-EARN. Defaults only; nothing changed after a result is seen.
+
+### Action Items
+1. [ ] Commit this ADR as Proposed.
+2. [ ] Architect review: Accepted, or changed, before any code.
+3. [ ] Implement P1 to P3 and `point-reorder` with the tests above; full suite passes.
+4. [ ] Dev evaluation; record EARNS / DOES-NOT-EARN in `docs/PROGRESS.md` section 0.
+
 ---
 *Living log. Supersede, don't rewrite.*
