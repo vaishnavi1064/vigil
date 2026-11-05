@@ -12,7 +12,76 @@ eval ran on Northeastern Explorer, one V100-SXM2-32GB, because a 7B adapter does
 
 ---
 
-## 0. Resume here: Explorer work paused by the architect, 2026-10-13, after the pilot push
+## 0. Resume here: pilot analysed, 2026-11-04 -- NO-GO under the rule set before viewing
+
+Branch `pifa`. The pilot (35 runs, 3 detectors, 7 mitigations) is scored, calibrated and
+analysed. Nothing after it has run: the equivalence check (B-12) has not started, and no
+full-matrix config exists.
+
+**Explorer** (reported by the architect, 2026-11-03; the commit is also verified locally, in all
+7,350 pulled score markers)
+
+- `~/vigilbench` is a symlink to `/scratch/chaughule.v/vigilbench`: the first setup attempt,
+  job **11601742**, FAILED on the home-directory quota.
+- **confluent-kafka 2.16.1 was installed into vigilbench by hand.** It is not in
+  `experiments/pifa/requirements-bench.txt`, and Stage 2 needs it: `vigil.pifa.matrix` imports
+  `stage1` (matrix.py:45), which imports `pipeline_run` (stage1.py:51), which imports
+  `confluent_kafka` at module level (pipeline_run.py:26). **Open bug:** make that import lazy, or
+  add the pin, plus a test.
+- Setup **11602372** COMPLETED ("vigilbench ready"); `hf/` 3.2 GB.
+- Scoring, CPU fp32: **11602774** (zscore, tasks 0-6), **11602775** (zscore-point, 7-13),
+  **11602776** (chronos-bolt-tiny, 14-20; task 15 the longest at 39 min 35 s). 21 of 21 tasks
+  COMPLETED at `4a11fd8`.
+- fp16 check **11602777** (V100-SXM2-32GB, torch 2.5.1+cu121) on `reference-3e2101c01b-r0`,
+  chronos-bolt-tiny: median relative difference 0.000245, max 0.0159, rank correlation
+  0.9999984, 1,179 windows, 0 NaN, agrees. **Verified for chronos-bolt-tiny only.**
+
+**Laptop, 2026-11-03**
+
+- Commits: `f26779b` (smoke-late and smoke-stall configs), `6a20735` (the pre-run topic probe
+  waits out NOT_LEADER_FOR_PARTITION / UNKNOWN_TOPIC_OR_PART), `14a4120`
+  (`docs/PIFA_PREP_NOTES.md`, DRAFT), `ef3aeaf` (ADR-079, Proposed: CAAS v2 A + C, nothing
+  implemented). `pifa` at `ef3aeaf` was pushed to the private remote `paper`; `origin` is
+  unchanged. Later commits are not pushed.
+- Scores pulled into `experiments/pifa/scores/pilot/`: 35 runs x 3 detectors x 7 mitigations x
+  10 series = 7,350 markers, none empty, all at `4a11fd8`, device cpu; the `none` units match
+  the local runs on 1,050 of 1,050 series. `run_matrix.py calibrate` added 15 `thresholds.json`
+  (150 thresholds, all `train_span`, q 0.99); SHA-256 before and after shows all 17,265 pulled
+  files byte-identical. `run_matrix.py analyze ... --figures` (51 min) wrote
+  `experiments/pifa/results/pilot/`; its CSVs are committed, its 19 PNGs are not.
+
+**Pilot verdict.** Rule set by the architect on 2026-11-03, before the results were viewed: per
+detector, under mitigation `none`, a fault condition is REAL if `excess_over_floor > 0`,
+`ci_low > 0` and `p_holm < 0.05` in `effect.csv` (floor `u10-clean-eo`). GO if at least one
+single fault condition (dup5-eo, dup5-alo, crash-eo, crash-alo) is REAL for at least 2 of the 3
+detectors (primary); the secondary reading pools the two delivery modes per fault type.
+
+- Pilot verdict under the rule set before viewing (2026-11-03): **NO-GO** (primary and
+  secondary agree). No condition REAL for any detector; lowest p_holm 0.161 (zscore-point,
+  dup5-eo/alo, none).
+- EXPERIMENTS.md:78-84 wording applies: "not detected at this size".
+- Floor u10-clean-eo: 0 pipeline errors everywhere. Repeat SDs ~0: in `repeats.csv` 119 of
+  126 rows have a pipeline-error SD of exactly 0, and the other 7 are at most 0.71 (errors
+  summed over the 10 series).
+- zscore-point dup5 effect in 6/10 series; min attainable two-sided p = 2/64 = 0.03125.
+  EXPERIMENTS.md's "2/1024" assumes all 10 series differ.
+- Confound check: clean-alo not REAL for any detector. Supplementary clean-alo floor: same
+  values.
+- dedup-perfect: 0 pipeline errors under dup5 for all 3 detectors.
+- **Open issue:** zscore-point under caas-PAS has detected_mean 0 and no alerts in every
+  condition, including the clean references.
+- Tables: `experiments/pifa/results/pilot/effect.csv`, `repeats.csv`, `paired.csv` (no row with
+  p_holm < 0.05), with `per_series.csv`, `summary.csv`, `pareto.csv`, `mitigation_cost.csv`.
+
+**Open, not started:** the equivalence check (B-12); `full.yaml` and `multisensor.yaml` (neither
+exists); ADR-079 (Proposed); the confluent-kafka bug; the zscore-point + caas-PAS issue.
+
+### Superseded: the 2026-10-13 pause, kept for the record
+
+Everything below was current until 2026-11-03. Its resume steps 1 to 6 have since been carried
+out (job numbers above); step 7, the equivalence check, has not started. Its description of
+`~/vigilbench` as a 5.6 GB partial build no longer holds.
+
 
 Branch `pifa`. Pilot Stage 1 is complete and Phase 11 part 2 -- Stage 2 on Explorer -- is built
 and tested (ADR-078). After review the pilot was pushed and setup submitted; **then the
