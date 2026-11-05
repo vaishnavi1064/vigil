@@ -54,6 +54,36 @@ def test_a_complete_window_alerts_at_once_or_not_at_all():
     assert events([version(0, 8.0)]) == []
 
 
+def point(i, score, *, kind="in"):
+    """A reading scored by a RAW detector, as the runner writes it: its kind is the reading's
+    disposition, never a window firing."""
+    return {
+        "series_id": "s",
+        "channel": "c",
+        "unit": "point",
+        "start_ms": i * 1_000,
+        "end_ms": i * 1_000,
+        "kind": kind,
+        "revision": 0,
+        "arrival_index": i,
+        "score": score,
+        "decision_event_ms": i * 1_000,
+    }
+
+
+def test_point_rows_are_refused_rather_than_decided_as_never_alerting():
+    rows = [point(0, 50.0), point(1, 2.0, kind="partial")]
+    with pytest.raises(ValueError, match="point-level rows reached window-level CAAS") as raised:
+        decide(rows, TAU, CAASConfig())
+    assert "'s'" in str(raised.value) and "'c'" in str(raised.value)
+
+
+def test_no_rows_and_window_rows_still_decide_as_before():
+    assert decide([], TAU, CAASConfig()) == []
+    assert events([expire(0)]) == []
+    assert events([version(0, 12.0)]) == [("alert", 0)]
+
+
 def test_an_incomplete_alert_is_provisional_until_the_window_completes():
     rows = [version(0, 15.0, completeness=0.9), version(1, 14.0, kind="revision", revision=1)]
     assert events(rows, adaptive=False) == [("provisional", 0), ("confirm", 1)]

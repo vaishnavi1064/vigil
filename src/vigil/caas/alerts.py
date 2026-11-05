@@ -82,7 +82,20 @@ def is_complete(row: dict, config: CAASConfig) -> bool:
     )
 
 
+# What a window-level scorer emits. Any other kind is a reading scored by a point (RAW)
+# detector, which this process has no rule for: `_decide_window` would keep none of its rows
+# and report a detector that never alerts -- what the pilot's zscore-point under caas-PAS was.
+_WINDOW_KINDS = frozenset({"fire", "revision", "expire"})
+
+
 def decide(rows: list[dict], tau: float, config: CAASConfig) -> list[AlertEvent]:
+    if rows and not any(r.get("kind") in _WINDOW_KINDS for r in rows):
+        first = rows[0]
+        raise ValueError(
+            "point-level rows reached window-level CAAS: series "
+            f"{first.get('series_id')!r}, channel {first.get('channel')!r}, {len(rows)} rows of "
+            f"kind {sorted({str(r.get('kind')) for r in rows})}"
+        )
     windows: dict[tuple[str, int], list[dict]] = defaultdict(list)
     for row in sorted(rows, key=lambda r: (r["arrival_index"], r["kind"] == "expire")):
         windows[(row["channel"], row["start_ms"])].append(row)

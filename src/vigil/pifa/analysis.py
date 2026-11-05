@@ -17,6 +17,11 @@ Outputs, under `--out`:
   paired.csv           CAAS against each baseline, paired by series
   effect.csv           with a floor condition named: every condition's pipeline-induced errors
                        against the floor's, per detector and mitigation, paired by series
+
+Every per-series and summary row carries a `status`. A point-level (RAW) detector under CAAS
+is `n/a: point-level CAAS not implemented`: CAAS decides per window, so its decisions are not
+computed for such a cell and the row has no metrics. Those rows are left out of the paired,
+floor, Pareto and cost tables rather than counted as a detector that never alerts.
 """
 
 from __future__ import annotations
@@ -26,18 +31,38 @@ import json
 import math
 import statistics
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 from vigil.caas.config import CAASConfig
 from vigil.caas.sweeps import ablation_grid, sensitivity_grid
 from vigil.pifa.alerting import baseline_units, caas_units, effective_scores, suppressed_spans
 from vigil.pifa.export import read_table
-from vigil.pifa.metrics import SeriesContext, bootstrap_ci, evaluate_series, paired_test
+from vigil.pifa.metrics import (
+    SeriesContext,
+    SeriesMetrics,
+    bootstrap_ci,
+    evaluate_series,
+    paired_test,
+)
 from vigil.pifa.stage1 import Condition, reference_of
 
 WINDOW_MS = 30_000
 SLIDE_MS = 10_000
+
+OK = "ok"
+POINT_CAAS_NA = "n/a: point-level CAAS not implemented"
+_NO_METRICS = {f.name: None for f in fields(SeriesMetrics) if f.name != "series_id"}
+
+
+def point_level_caas(rows: list[dict], config: CAASConfig | None) -> bool:
+    """A RAW detector's units under CAAS: CAAS has no rule for points yet, so the cell is
+    not applicable rather than a detector that never alerts."""
+    return config is not None and any(r.get("unit") == "point" for r in rows)
+
+
+def _ok(row: dict) -> bool:
+    return row.get("status", OK) == OK
 
 
 @dataclass
@@ -206,6 +231,34 @@ def analyze(
                             continue
                         tau = float(thresholds[sid]["threshold"])
                         rows = read_table(series_file)
+                        identity = {
+                            "condition": run.name,
+                            "run_id": run.run_id,
+                            "repeat": run.repeat,
+                            "is_reference": run.is_reference,
+                            "reference_id": reference.run_id,
+                            "detector": detector_dir.name,
+                            "mitigation": label,
+                            "delivery_mode": run.config.get("pipeline", {}).get(
+                                "delivery_mode", "exactly_once"
+                            ),
+                            "late_policy": run.config.get("pipeline", {}).get(
+                                "late_policy", "drop"
+                            ),
+                            "faults": json.dumps(run.config.get("faults") or []),
+                            "threshold": tau,
+                            "threshold_basis": thresholds[sid].get("basis"),
+                        }
+                        if point_level_caas(rows, config):
+                            per_series.append(
+                                {
+                                    **identity,
+                                    "status": POINT_CAAS_NA,
+                                    "series_id": sid,
+                                    **_NO_METRICS,
+                                }
+                            )
+                            continue
                         ref_rows = None
                         if not run.is_reference:
                             ref_file = (
@@ -229,27 +282,7 @@ def analyze(
                             gap_ms=SLIDE_MS,
                             window_ms=WINDOW_MS,
                         )
-                        per_series.append(
-                            {
-                                "condition": run.name,
-                                "run_id": run.run_id,
-                                "repeat": run.repeat,
-                                "is_reference": run.is_reference,
-                                "reference_id": reference.run_id,
-                                "detector": detector_dir.name,
-                                "mitigation": label,
-                                "delivery_mode": run.config.get("pipeline", {}).get(
-                                    "delivery_mode", "exactly_once"
-                                ),
-                                "late_policy": run.config.get("pipeline", {}).get(
-                                    "late_policy", "drop"
-                                ),
-                                "faults": json.dumps(run.config.get("faults") or []),
-                                "threshold": tau,
-                                "threshold_basis": thresholds[sid].get("basis"),
-                                **m.as_dict(),
-                            }
-                        )
+                        per_series.append({**identity, "status": OK, **m.as_dict()})
     _write_csv(per_series, out / "per_series.csv")
     summary = summarise(per_series)
     _write_csv(summary, out / "summary.csv")
@@ -313,6 +346,7 @@ def summarise(per_series: list[dict]) -> list[dict]:
             "repeat": repeat,
             "detector": detector,
             "mitigation": mitigation,
+            "status": rows[0].get("status", OK),
             "series": len(rows),
             "is_reference": rows[0]["is_reference"],
             "delivery_mode": rows[0]["delivery_mode"],
@@ -351,6 +385,7 @@ def repeat_spread(summary: list[dict]) -> list[dict]:
             "condition": condition,
             "detector": detector,
             "mitigation": mitigation,
+            "status": rows[0].get("status", OK),
             "repeats": len(rows),
         }
         for key in (
@@ -374,7 +409,7 @@ def pareto(summary: list[dict]) -> list[dict]:
     """Error against delay, one point per mitigation setting, with the non-dominated marked."""
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in summary:
-        if not r["is_reference"]:
+        if not r["is_reference"] and _ok(r):
             groups[(r["condition"], r["repeat"], r["detector"])].append(r)
     out = []
     for (condition, repeat, detector), rows in sorted(groups.items()):
@@ -419,7 +454,7 @@ def paired(per_series: list[dict]) -> list[dict]:
     collected: dict[tuple, list[float]] = defaultdict(list)
     for r in per_series:
         err = pipeline_errors(r)
-        if r["is_reference"] or err is None:
+        if r["is_reference"] or not _ok(r) or err is None:
             continue
         collected[(r["condition"], r["detector"], r["mitigation"], r["series_id"])].append(err)
     groups: dict[tuple, dict[str, dict[str, float]]] = defaultdict(lambda: defaultdict(dict))
@@ -469,7 +504,7 @@ def against_floor(per_series: list[dict], floor: str) -> list[dict]:
     by_series: dict[tuple, list[float]] = defaultdict(list)
     for r in per_series:
         err = pipeline_errors(r)
-        if r["is_reference"] or err is None:
+        if r["is_reference"] or not _ok(r) or err is None:
             continue
         by_series[(r["condition"], r["detector"], r["mitigation"], r["series_id"])].append(err)
     means = {k: statistics.fmean(v) for k, v in by_series.items()}
@@ -539,7 +574,7 @@ def mitigation_cost(per_series: list[dict]) -> list[dict]:
     }
     groups: dict[tuple, list[float]] = defaultdict(list)
     for r in per_series:
-        if r["mitigation"] == "none":
+        if r["mitigation"] == "none" or not _ok(r):
             continue
         b = base.get((r["run_id"], r["detector"], r["series_id"]))
         d = _num(r["detected"])

@@ -9,7 +9,16 @@ import pytest
 
 from vigil.caas.config import CAASConfig
 from vigil.pifa.alerting import AlertUnit, baseline_units, caas_units, suppressed_spans
-from vigil.pifa.analysis import holm, pareto
+from vigil.pifa.analysis import (
+    OK,
+    POINT_CAAS_NA,
+    against_floor,
+    analyze,
+    holm,
+    paired,
+    pareto,
+    point_level_caas,
+)
 from vigil.pifa.metrics import (
     SeriesContext,
     bootstrap_ci,
@@ -204,3 +213,133 @@ def test_pareto_marks_a_setting_dominated_only_by_one_better_on_both():
     ]
     optimal = {r["mitigation"]: r["pareto_optimal"] for r in pareto(rows)}
     assert optimal == {"none": True, "delay": False, "caas": True, "bad": False}
+
+
+# -- a point-level detector under CAAS is not applicable, never "a detector that never alerts" --
+
+
+def _cell(condition, detector, mitigation, errors, *, status=OK, series="s0"):
+    return {
+        "condition": condition,
+        "run_id": f"{condition}-r0",
+        "repeat": 0,
+        "is_reference": False,
+        "detector": detector,
+        "mitigation": mitigation,
+        "series_id": series,
+        "status": status,
+        "pipeline_false_alarms": errors,
+        "pipeline_missed": 0,
+        "detected": 1,
+    }
+
+
+def test_only_point_units_under_caas_are_not_applicable():
+    points, windows = [{"unit": "point"}], [{"unit": "window"}]
+    assert point_level_caas(points, CAASConfig())
+    assert not point_level_caas(windows, CAASConfig())
+    assert not point_level_caas(points, None)  # a baseline alerts per point as it always has
+
+
+def test_not_applicable_cells_are_left_out_of_the_paired_and_floor_tables():
+    # The n/a cells carry error counts on purpose: only their status may keep them out.
+    rows = []
+    for s in range(4):
+        sid = f"s{s}"
+        for condition, errs in (("floor", 0), ("dup", 2)):
+            rows.append(_cell(condition, "zscore-point", "none", errs, series=sid))
+            rows.append(
+                _cell(condition, "zscore-point", "caas-PAS", 0, status=POINT_CAAS_NA, series=sid)
+            )
+            rows.append(_cell(condition, "zscore", "none", errs, series=sid))
+            rows.append(_cell(condition, "zscore", "caas-PAS", 0, series=sid))
+    floor = against_floor(rows, "floor")
+    assert {(r["detector"], r["mitigation"]) for r in floor} == {
+        ("zscore-point", "none"),
+        ("zscore", "none"),
+        ("zscore", "caas-PAS"),
+    }
+    assert {r["detector"] for r in paired(rows)} == {"zscore"}
+
+
+def _write(path, rows):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.Table.from_pylist(rows), path)
+
+
+def test_analysis_reports_point_level_caas_as_not_applicable_without_deciding_it(tmp_path):
+    import csv
+    import json
+
+    from vigil.pifa.stage1 import Condition, reference_of
+
+    runs, scores, out = tmp_path / "runs", tmp_path / "scores", tmp_path / "results"
+    data = {"dataset": "tsb-ad-u", "split": "tuning", "series": ["s0"]}
+    pipeline = {"delivery_mode": "exactly_once", "late_policy": "drop"}
+    ref = reference_of(Condition(name="floor", data=data, pipeline=pipeline))
+    n, t0 = 60, 1_000_000
+    for name in (ref.name, "floor", "dup"):
+        run_dir = runs / f"{name}-r0"
+        _write(run_dir / "series.parquet", [{"series_id": "s0", "points": n}])
+        _write(
+            run_dir / "stream.parquet",
+            [{"channel": "s0", "seq": i, "value": float(i % 7)} for i in range(n)],
+        )
+        meta = {
+            "run_id": f"{name}-r0",
+            "t0_ms": t0,
+            "interval_ms": 1_000,
+            "config": {"name": name, "data": data, "faults": [], "pipeline": pipeline},
+        }
+        (run_dir / "run_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        spike = 30 if name == "dup" else None  # one pipeline-induced false alarm, in dup only
+        rows = [
+            {
+                "series_id": "s0",
+                "channel": "s0",
+                "unit": "point",
+                "level": "raw",
+                "start_ms": t0 + i * 1_000,
+                "end_ms": t0 + i * 1_000,
+                "kind": "in",
+                "revision": 0,
+                "arrival_index": i,
+                "delivered_ms": t0 + i * 1_000,
+                "decision_event_ms": t0 + i * 1_000,
+                "score": 9.0 if i == spike else 1.0,
+                "suppressed": False,
+            }
+            for i in range(n)
+        ]
+        _write(scores / f"{name}-r0" / "zscore-point" / "none" / "s0.parquet", rows)
+        caas_dir = scores / f"{name}-r0" / "zscore-point" / "caas-x"
+        _write(caas_dir / "s0.parquet", rows)
+        (caas_dir / "mitigation.json").write_text(
+            json.dumps({"mitigation": "caas", "scoring_params": CAASConfig().scoring_params()}),
+            encoding="utf-8",
+        )
+    threshold = {"s0": {"threshold": 3.0, "basis": "train_span"}}
+    (scores / ref.run_id / "zscore-point" / "thresholds.json").write_text(
+        json.dumps(threshold), encoding="utf-8"
+    )
+
+    # decide() refuses point rows, so reaching it at all would raise here.
+    analyze(runs, scores, out, floor="floor")
+
+    def table(name):
+        with (out / name).open(encoding="utf-8") as fh:
+            return list(csv.DictReader(fh))
+
+    by_cell = {(r["condition"], r["mitigation"]): r for r in table("per_series.csv")}
+    assert by_cell[("dup", "caas-PAS")]["status"] == POINT_CAAS_NA
+    assert by_cell[("dup", "caas-PAS")]["pipeline_false_alarms"] == ""
+    assert by_cell[("dup", "none")]["status"] == OK
+    assert by_cell[("dup", "none")]["pipeline_false_alarms"] == "1"
+    assert {r["mitigation"] for r in table("effect.csv")} == {"none"}
+    assert (out / "paired.csv").read_text(encoding="utf-8") == ""
+    assert {r["status"] for r in table("summary.csv") if r["mitigation"] == "caas-PAS"} == {
+        POINT_CAAS_NA
+    }

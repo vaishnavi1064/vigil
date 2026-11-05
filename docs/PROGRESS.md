@@ -68,13 +68,22 @@ detectors (primary); the secondary reading pools the two delivery modes per faul
 - Confound check: clean-alo not REAL for any detector. Supplementary clean-alo floor: same
   values.
 - dedup-perfect: 0 pipeline errors under dup5 for all 3 detectors.
-- **Open issue:** zscore-point under caas-PAS has detected_mean 0 and no alerts in every
-  condition, including the clean references.
+- **Invalid rows in `a387c78`:** every zscore-point / caas-PAS row in the committed pilot CSVs
+  (`per_series`, `summary`, `repeats`, `pareto`, `paired`, `effect`, `mitigation_cost`) has no
+  alerts by construction, not by measurement. CAAS scores a RAW detector per reading, its rows
+  carry the reading's disposition as `kind`, and the window-level decision process keeps only
+  `fire`/`revision` rows (`caas/alerts.py` `_decide_window`), so it dropped all of them: 0 of
+  1,877,590 zscore-point CAAS rows across the 35 runs reached a decision, while the same rows
+  under baseline alerting raise 12 to 79 alerts per clean reference series. The CSVs are left as
+  committed and the pilot was not re-run; the verdict reads only `none` rows and is unaffected.
+  From the commit adding this note, `decide()` raises on point rows and the analysis reports
+  such cells as `n/a: point-level CAAS not implemented`, outside the paired and floor tables.
+  Point-level CAAS itself is not built.
 - Tables: `experiments/pifa/results/pilot/effect.csv`, `repeats.csv`, `paired.csv` (no row with
   p_holm < 0.05), with `per_series.csv`, `summary.csv`, `pareto.csv`, `mitigation_cost.csv`.
 
 **Open, not started:** the equivalence check (B-12); `full.yaml` and `multisensor.yaml` (neither
-exists); ADR-079 (Proposed); the confluent-kafka bug; the zscore-point + caas-PAS issue.
+exists); ADR-079 (Proposed); the confluent-kafka bug; point-level CAAS (only the guard exists).
 
 ### Superseded: the 2026-10-13 pause, kept for the record
 
