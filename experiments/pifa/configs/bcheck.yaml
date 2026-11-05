@@ -1,0 +1,55 @@
+# B-check: is point-level CAAS worth building? One question, answered by a rule fixed before
+# any run of this file existed, so the outcome cannot choose it.
+#
+# Rule, per fault (late10, stall10), mitigation `none`, summed over the ten series:
+#   E_point = zscore-point pipeline-induced errors, E_win = zscore pipeline-induced errors
+#   (METRICS.md section 4: pipeline-induced false alarms + pipeline-induced missed anomalies).
+#   BUILD point-level CAAS if, for at least one fault, E_point >= 3 and E_point >= 0.5 * E_win
+#   (if E_win = 0, the first condition alone). Otherwise it goes to future work.
+#
+# Late readings and source stalls are the two faults the pilot did not run, and the two that
+# reach a point detector differently from a window detector: a point detector sees each
+# forwarded reading out of order, and never sees one the pipeline dropped.
+#
+# Series, length and cadence are the pilot's u10, and the seed is the pilot's, so the clean
+# reference this expands to is configured exactly like the pilot's first reference.
+# One repeat: this is a screen for whether the effect is large enough to build for, not a
+# measurement of it.
+name: bcheck
+seed: 20261011
+repeats: 1
+data:
+  u10:
+    dataset: tsb-ad-u
+    split: tuning
+    series:
+      - 003_NAB_id_3_WebService_tr_1362_1st_1462
+      - 038_WSD_id_10_WebService_tr_4042_1st_4142
+      - 142_MSL_id_3_Sensor_tr_1525_1st_4575
+      - 235_SED_id_2_Medical_tr_2499_1st_3840
+      - 270_IOPS_id_11_WebService_tr_5638_1st_5738
+      - 300_TODS_id_14_Synthetic_tr_1250_1st_2555
+      - 305_UCR_id_3_Medical_tr_3000_1st_5948
+      - 535_SMAP_id_5_Sensor_tr_1113_1st_1890
+      - 560_YAHOO_id_10_Synthetic_tr_500_1st_893
+      - 852_OPPORTUNITY_id_11_HumanActivity_tr_500_1st_566
+    max_points: 6000
+    interval_ms: 1000
+faults:
+  late:
+    template: {type: late, delay: {kind: exponential, scale_ms: 9000, min_ms: 6000}}
+    rates: [0.10]
+  stall:
+    template: {type: stall, duration_ms: 60000, scope: source}
+    rates: [0.10]
+pipeline:
+  late_policy: drop
+  speedup: 20
+grid:
+  - {data: [u10], faults: [late, stall], delivery_mode: [at_least_once]}
+score:
+  detectors: [zscore, zscore-point]
+  mitigations: [none]
+  shards: 1
+analyze:
+  grid: default
