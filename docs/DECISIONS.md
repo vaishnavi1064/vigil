@@ -683,9 +683,9 @@ Tuning split only. Freeze every parameter, then one run on Eva.
 
 ## ADR-081 - Point-level CAAS: provisional-then-settle, trailing cadence completeness, event-order protection
 
-**Status:** Proposed
+**Status:** Accepted (amended 2026-11-05, before any code)
 **Date:** 2026-11-05
-**Deciders:** the architect (Vaishnavi Chaughule). Drafted by the implementer. Moves to Accepted only on the architect's review; no code is written before then.
+**Deciders:** the architect (Vaishnavi Chaughule). Drafted by the implementer; accepted by the architect with one amendment to criterion (2), below, before any code was written.
 **Scope:** CAAS for RAW (point-level) detectors, and one new baseline mitigation, `point-reorder`. Window-level CAAS, the detectors and the Flink pipeline are unchanged.
 **Number:** ADR-080 is reserved by `docs/PROGRESS.md` section 5 (b), "why we continue after NO-GO", so this is ADR-081.
 
@@ -763,18 +763,20 @@ The reader-side window baselines and window-level CAAS build windows from every 
 4. A reading arriving after its slot settled is decided and folded at arrival, not re-inserted with a rebuilt state. It did not occur on the dev runs.
 5. Defaults, fixed here and not tuned: W 200, cadence warm-up 120, horizon 30 s, kappa 1, w_missing 1.
 
-### Pre-registered dev criterion (verbatim, fixed before any result exists)
+### Pre-registered dev criterion (verbatim, fixed before any result exists; (2) amended by the architect before any code)
 
 > On Tuning runs bcheck late10 + stall10 and pilot u10-dup5-eo-r0, detector zscore-point,
 > point-level CAAS "earns its place" if ALL of:
 >  (1) pipeline errors(caas) < pipeline errors(none) on late10 AND on stall10;
->  (2) pipeline errors(caas) <= pipeline errors(point-reorder) on at least one of them;
+>  (2) pipeline errors(caas) < pipeline errors(point-reorder) on stall10;
 >  (3) caas adds 0 pipeline-missed anomalies vs none, summed over all three runs.
 > Median confirmation delay vs none and vs point-reorder is reported as a cost, not a criterion.
 
+**Amendment (architect, 2026-11-05, before any code or result).** Criterion (2) as first written read "pipeline errors(caas) <= pipeline errors(point-reorder) on at least one of them". On late10, caas and `point-reorder` confirm on the same scores, so (2) as written is met by construction; stall10 is the only case where P2 is tested and reordering alone cannot help. (2) is therefore strict and on stall10 only.
+
 Applied with every default, each run against its clean reference scored the same way (`reference-3e2101c01b-r0`, shared by all three runs), with that reference's calibration (identical to the pilot's). Pipeline errors as in METRICS.md section 4.
 
-**What it can and cannot show, stated before the result.** The design was written after the B-check facts were known and the criterion is evaluated on the same runs, so it can show that the mechanism does what it was built to do there, not that it generalises -- that is the Eva evaluation's job (ADR-071). Two parts are close to determined by construction (DERIVED, not measured): P1 confirms on `settle` scores, which on these runs are the event-time-order rescoring that removed all 16 late10 false alarms, so (1) on late10 largely checks the implementation against that counterfactual; and on late10 caas and `point-reorder` confirm on the same scores, differing only through P2 and P3, so (2) is likely met there with equality. stall10 is where the outcome is not settled in advance: sorting changes nothing there, so it rests on P2.
+**What it can and cannot show, stated before the result.** The design was written after the B-check facts were known and the criterion is evaluated on the same runs, so it can show that the mechanism does what it was built to do there, not that it generalises -- that is the Eva evaluation's job (ADR-071). Two parts are close to determined by construction (DERIVED, not measured): P1 confirms on `settle` scores, which on these runs are the event-time-order rescoring that removed all 16 late10 false alarms, so (1) on late10 largely checks the implementation against that counterfactual; and on late10 caas and `point-reorder` confirm on the same scores, differing only through P2 and P3 -- which is why the amended (2) does not look at late10. stall10 is where the outcome is not settled in advance: sorting changes nothing there, so it rests on P2.
 
 ### Consequences
 - **Easier:** point detectors get CAAS's provisional/confirm/retract and adaptive threshold, and the pilot's n/a cells get a method.
@@ -787,8 +789,8 @@ Applied with every default, each run against its clean reference scored the same
 - Dev evaluation: zscore-point under `none`, `point-reorder` and `caas` on the three bcheck runs (into `scores/bcheck/`) and on the pilot's `reference-3e2101c01b-r0` and `u10-dup5-eo-r0` (into a new `scores/bcheck-dup/`, never `scores/pilot/`). Reported per run and mitigation: pipeline false alarms, pipeline missed, recovered, median confirmation delay, provisionals raised / confirmed / retracted. The criterion applied mechanically: EARNS or DOES-NOT-EARN. Defaults only; nothing changed after a result is seen.
 
 ### Action Items
-1. [ ] Commit this ADR as Proposed.
-2. [ ] Architect review: Accepted, or changed, before any code.
+1. [x] Commit this ADR as Proposed (`ab784a1`).
+2. [x] Architect review: Accepted with criterion (2) amended, before any code.
 3. [ ] Implement P1 to P3 and `point-reorder` with the tests above; full suite passes.
 4. [ ] Dev evaluation; record EARNS / DOES-NOT-EARN in `docs/PROGRESS.md` section 0.
 
