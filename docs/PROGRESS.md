@@ -133,11 +133,60 @@ line says otherwise.
 - Computed in memory with the repo's metric functions (`evaluate_series`, `baseline_units`,
   `episodes`, `PointZScore`); the scripts and their output stayed in the session scratchpad.
 
+### Point-level CAAS dev evaluation (ADR-081, 2026-11-07): DOES-NOT-EARN
+
+Everything in this subsection is **VERIFIED** (command output on this machine). Tuning only,
+defaults only, nothing changed after the result.
+
+- **Built.** ADR-081 accepted by the architect with criterion (2) amended before any code
+  (`8f7587a`); code and tests `c780a8a`: P1 provisional-then-settle, P2 trailing cadence
+  completeness (W 200), P3 event-order protection, and the `point-reorder` baseline. 14 new
+  tests, all failing against the previous code on behaviour. Suite without the integration
+  tests (Docker not running): **962 passed, 81 deselected**; the integration tests were not run.
+- **Scored**, zscore-point, CPU: `none`, `point-reorder`, `caas` (`caas-pt-PTS`, defaults) on the
+  three bcheck runs into `scores/bcheck/` (`none` already there, skipped as unchanged), and on
+  the pilot's `reference-3e2101c01b-r0` and `u10-dup5-eo-r0` into the new `scores/bcheck-dup/`;
+  `scores/pilot/` and `runs/pilot/` untouched. Thresholds: the reference's calibration, copied;
+  identical to the pilot's and to a fresh calibration on `scores/bcheck-dup/`.
+- **Results**, each faulted run against its reference scored the same way, summed over 10
+  series. FA / M = pipeline false alarms / missed; E = FA + M; ttc = time to a confirmed alert
+  from the anomaly's start, mean of per-series medians; lag = median over confirmed alerting
+  points of confirmation frontier minus the point's own event time; P/C/R/S/U = caas
+  provisionals raised / confirmed / retracted, alerts raised at settle, unsettled units.
+
+  | run | mitigation | FA | M | E | recovered | ttc (s) | lag (s) | P / C / R / S / U |
+  |---|---|---|---|---|---|---|---|---|
+  | late10 | none | 16 | 0 | 16 | 0 | 11.5 | 0.0 | - |
+  | late10 | point-reorder | 0 | 0 | 0 | 0 | 51.0 | 38.0 | - |
+  | late10 | caas | 0 | 0 | 0 | 0 | 54.3 | 38.0 | 1883 / 382 / 1499 / 30 / 2 |
+  | stall10 | none | 4 | 0 | 4 | 0 | 11.3 | 0.0 | - |
+  | stall10 | point-reorder | 4 | 0 | 4 | 0 | 49.5 | 38.0 | - |
+  | stall10 | caas | 2 | **1** | 3 | 0 | 38.4 | 38.0 | 1508 / 354 / 1150 / 19 / 4 |
+  | dup5-eo | none | 18 | 0 | 18 | 0 | 11.5 | 0.0 | - |
+  | dup5-eo | point-reorder | 14 | 0 | 14 | 0 | 50.6 | 38.0 | - |
+  | dup5-eo | caas | 0 | 0 | 0 | 0 | 50.1 | 38.0 | 2098 / 414 / 1680 / 26 / 4 |
+
+  The reference detects 9 of the 15 labelled anomalies under each of the three mitigations.
+- **Criterion, applied mechanically** (ADR-081, as amended):
+  (1) E(caas) < E(none) on late10 and stall10: 0 < 16 and 3 < 4, **met**.
+  (2) E(caas) < E(point-reorder) on stall10: 3 < 4, **met**.
+  (3) pipeline-missed anomalies under caas and not under none, summed over the three runs: **1,
+  not met**. **Verdict: DOES-NOT-EARN.**
+- **The added miss.** `300_TODS`, labelled anomaly 2,555 to 2,754 s, stall10. The reference's
+  confirmed points touching it are at 2,681, 2,688-2,690, 2,769 and 2,772-2,776 s. In the run:
+  2,681-2,690 settle at 1.62-1.65, above tau 1.467 but below tau_eff 1.666 (trailing
+  completeness 0.865, after stall episodes 42 and 45); 2,772-2,776 settle at 1.43-1.44, below
+  tau itself (tau_eff 1.886, completeness 0.715); 2,769 was not forwarded. `none` and
+  `point-reorder` both still detect this anomaly. This is the threat ADR-081 named in
+  advance (P2 raising tau after a gap), and criterion (3) is the check that caught it.
+- Run time: scoring 2.4 to 5.7 s per mitigation per run set; the in-memory evaluation 113 s.
+  Script and output in the session scratchpad, not in the repository.
+
 ### Open, not started
 
 The equivalence check (B-12); `full.yaml` and `multisensor.yaml` (neither exists); ADR-079
-(Proposed); the confluent-kafka bug; **point-level CAAS: decided to build (B-check verdict
-BUILD); design ADR not yet written; only the guard exists.**
+(Proposed); the confluent-kafka bug. **Point-level CAAS is built (`c780a8a`) and did not meet
+its pre-registered dev criterion (above); what follows from that is the architect's call.**
 
 ### Superseded: the 2026-10-13 pause, kept for the record
 
