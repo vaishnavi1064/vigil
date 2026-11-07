@@ -1,4 +1,5 @@
-"""CAAS settings: three switches and the parameters each one reads.
+"""CAAS settings: three switches for windows (ADR-070), three for points (ADR-081), and the
+parameters each one reads.
 
 Every default is set before any run and tuned, if at all, only on the benchmark's Tuning
 split (ADR-071); the sensitivity configuration sweeps them there.
@@ -30,6 +31,17 @@ class CAASConfig:
     w_missing: float = 1.0
     w_duplicate: float = 1.0
     w_late: float = 0.5
+    # Point-level CAAS (ADR-081), the path a RAW detector takes. These never enter the window
+    # path, and the window settings above never enter this one except `horizon_ms`, `kappa`
+    # and `w_missing`, which mean the same thing in both.
+    point_provisional: bool = True  # P1: provisional at arrival, settled in event order
+    point_trailing: bool = True  # P2: threshold raised by trailing cadence completeness
+    point_protect: bool = True  # P3: copies never fold; folding only at settle, in event order
+    # W expected readings in the trailing span: the point z-score's effective memory,
+    # 1 / (1 - 0.995) updates, because a missing reading biases the reference that long.
+    point_trailing_n: int = 200
+    # Distinct event times the cadence is learned from, the point z-score's own warm-up.
+    point_cadence_warmup: int = 120
 
     @classmethod
     def from_dict(cls, params: dict) -> CAASConfig:
@@ -50,9 +62,33 @@ class CAASConfig:
     def scoring_params(self) -> dict:
         return {k: getattr(self, k) for k in self.SCORING_SETTINGS}
 
+    # The same split for the point path: P1 and P2 are decisions over scored versions.
+    POINT_SCORING_SETTINGS = (
+        "point_protect",
+        "horizon_ms",
+        "point_trailing_n",
+        "point_cadence_warmup",
+    )
+
+    def point_scoring_params(self) -> dict:
+        return {k: getattr(self, k) for k in self.POINT_SCORING_SETTINGS}
+
     @property
     def label(self) -> str:
         on = [
             n for n, v in (("P", self.provisional), ("A", self.adaptive), ("S", self.protect)) if v
         ]
         return "caas-" + ("".join(on) if on else "none")
+
+    @property
+    def point_label(self) -> str:
+        on = [
+            n
+            for n, v in (
+                ("P", self.point_provisional),
+                ("T", self.point_trailing),
+                ("S", self.point_protect),
+            )
+            if v
+        ]
+        return "caas-pt-" + ("".join(on) if on else "none")

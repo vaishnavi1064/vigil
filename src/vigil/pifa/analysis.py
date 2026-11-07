@@ -18,10 +18,10 @@ Outputs, under `--out`:
   effect.csv           with a floor condition named: every condition's pipeline-induced errors
                        against the floor's, per detector and mitigation, paired by series
 
-Every per-series and summary row carries a `status`. A point-level (RAW) detector under CAAS
-is `n/a: point-level CAAS not implemented`: CAAS decides per window, so its decisions are not
-computed for such a cell and the row has no metrics. Those rows are left out of the paired,
-floor, Pareto and cost tables rather than counted as a detector that never alerts.
+Every per-series and summary row carries a `status`, and only `ok` rows enter the paired,
+floor, Pareto and cost tables. A point-level (RAW) detector under CAAS is decided by
+point-level CAAS (ADR-081); its scoring directory records the level it was scored for, and
+point rows scored before that existed are refused rather than decided.
 """
 
 from __future__ import annotations
@@ -31,16 +31,15 @@ import json
 import math
 import statistics
 from collections import defaultdict
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from pathlib import Path
 
 from vigil.caas.config import CAASConfig
-from vigil.caas.sweeps import ablation_grid, sensitivity_grid
+from vigil.caas.sweeps import ablation_grid, point_ablation_grid, sensitivity_grid
 from vigil.pifa.alerting import baseline_units, caas_units, effective_scores, suppressed_spans
 from vigil.pifa.export import read_table
 from vigil.pifa.metrics import (
     SeriesContext,
-    SeriesMetrics,
     bootstrap_ci,
     evaluate_series,
     paired_test,
@@ -51,14 +50,6 @@ WINDOW_MS = 30_000
 SLIDE_MS = 10_000
 
 OK = "ok"
-POINT_CAAS_NA = "n/a: point-level CAAS not implemented"
-_NO_METRICS = {f.name: None for f in fields(SeriesMetrics) if f.name != "series_id"}
-
-
-def point_level_caas(rows: list[dict], config: CAASConfig | None) -> bool:
-    """A RAW detector's units under CAAS: CAAS has no rule for points yet, so the cell is
-    not applicable rather than a detector that never alerts."""
-    return config is not None and any(r.get("unit") == "point" for r in rows)
 
 
 def _ok(row: dict) -> bool:
@@ -165,24 +156,37 @@ def decision_settings(
     if meta.get("mitigation") != "caas":
         return [(mitigation_dir.name, None)]
     scoring = meta.get("scoring_params", {})
+    # Point-level CAAS (ADR-081) has its own switches and scoring settings. A directory
+    # without a recorded level predates it and is read as window-level, as it was scored.
+    points = meta.get("level") == "raw"
     if grid == "ablation":
-        candidates = ablation_grid()
+        candidates = point_ablation_grid() if points else ablation_grid()
     elif grid == "sensitivity":
         candidates = sensitivity_grid(sweep or {})
     else:
         candidates = [CAASConfig().as_dict()]
+    switches = (
+        "provisional",
+        "adaptive",
+        "protect",
+        "point_provisional",
+        "point_trailing",
+        "point_protect",
+    )
     out = []
     for c in candidates:
         config = CAASConfig(**c)
-        if config.scoring_params() != scoring:
+        scored = config.point_scoring_params() if points else config.scoring_params()
+        if scored != scoring:
             continue
         changed = [
             f"{k}{v}"
             for k, v in sorted(c.items())
-            if CAASConfig().as_dict()[k] != v and k not in ("provisional", "adaptive", "protect")
+            if CAASConfig().as_dict()[k] != v and k not in switches
         ]
         suffix = ("-" + "-".join(changed)) if changed else ""
-        out.append((f"{config.label}{suffix}", config))
+        label = config.point_label if points else config.label
+        out.append((f"{label}{suffix}", config))
     return out
 
 
@@ -249,16 +253,6 @@ def analyze(
                             "threshold": tau,
                             "threshold_basis": thresholds[sid].get("basis"),
                         }
-                        if point_level_caas(rows, config):
-                            per_series.append(
-                                {
-                                    **identity,
-                                    "status": POINT_CAAS_NA,
-                                    "series_id": sid,
-                                    **_NO_METRICS,
-                                }
-                            )
-                            continue
                         ref_rows = None
                         if not run.is_reference:
                             ref_file = (

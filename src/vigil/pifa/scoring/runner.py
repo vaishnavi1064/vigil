@@ -237,11 +237,17 @@ def run_scoring(
     settings = settings or SequenceSettings()
     run_id = run_dir.name
     data = load_run(run_dir)
-    scoring_params = build_mitigation(mitigation, mitigation_params or {}).scoring_params
+    # Building a detector loads no model, so its input level is cheap to know here; CAAS
+    # scores points and windows by different rules and names each by its own settings.
+    level = build_detector(detector_name, settings).level
+    scoring_params = build_mitigation(mitigation, mitigation_params or {}).scoring_params_for(level)
     target = out_root / run_id / detector_name / mitigation_dir(mitigation, scoring_params)
     target.mkdir(parents=True, exist_ok=True)
     (target / "mitigation.json").write_text(
-        json.dumps({"mitigation": mitigation, "scoring_params": scoring_params}, indent=2),
+        json.dumps(
+            {"mitigation": mitigation, "scoring_params": scoring_params, "level": str(level)},
+            indent=2,
+        ),
         encoding="utf-8",
     )
     # The run's condition hash alone would not do: a run that is redone, or a derived run

@@ -82,8 +82,17 @@ def baseline_units(rows: list[dict], tau: float) -> list[AlertUnit]:
     return out
 
 
+def _points(rows: list[dict]) -> bool:
+    return bool(rows) and rows[0].get("unit") == "point"
+
+
 def caas_units(rows: list[dict], tau: float, config: CAASConfig) -> list[AlertUnit]:
-    events = decide(rows, tau, config)
+    if _points(rows):
+        from vigil.caas.points import decide_points
+
+        events = decide_points(rows, tau, config)
+    else:
+        events = decide(rows, tau, config)
     by_window: dict[tuple[str, int], list] = defaultdict(list)
     for e in events:
         by_window[(e.channel, e.start_ms)].append(e)
@@ -122,6 +131,8 @@ def effective_scores(rows: list[dict], config: CAASConfig | None) -> list[tuple[
     threshold divides the score by its own scale factor; everything else is the raw score."""
     from vigil.caas.alerts import uncertainty
 
+    if config is not None and _points(rows):
+        return _effective_point_scores(rows, config)
     out = []
     for r in rows:
         if r.get("kind") == "expire":
@@ -131,5 +142,25 @@ def effective_scores(rows: list[dict], config: CAASConfig | None) -> list[tuple[
             continue
         if config is not None and config.adaptive:
             score = score / (1.0 + config.kappa * uncertainty(r, config))
+        out.append((r, float(score)))
+    return out
+
+
+def _effective_point_scores(rows: list[dict], config: CAASConfig) -> list[tuple[dict, float]]:
+    """Point-level CAAS: each unit's decided version is its settle version with P1 on and its
+    arrive version with P1 off, so only those versions are offered to the point scores, which
+    keep each unit's last; P2's scale is divided out as for windows."""
+    from vigil.caas.points import point_uncertainty
+
+    decided = "settle" if config.point_provisional else "arrive"
+    out = []
+    for r in rows:
+        if r.get("kind") != decided:
+            continue
+        score = r.get("score")
+        if score is None or (isinstance(score, float) and math.isnan(score)):
+            continue
+        if config.point_trailing:
+            score = score / (1.0 + config.kappa * point_uncertainty(r, config))
         out.append((r, float(score)))
     return out

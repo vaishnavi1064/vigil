@@ -13,6 +13,9 @@ known repeats removed: the members de-duplicated by event time, which is what th
 reconciliation knows to be the same reading delivered twice. A window that never completes
 never updates the detector. With it off, every window updates the detector once, at its first
 firing, exactly as the reader-side baselines do.
+
+A point (RAW) detector does not take this path: it takes point-level CAAS (`vigil.caas.points`,
+ADR-081), with its own switches and its own scoring parameters.
 """
 
 from __future__ import annotations
@@ -47,6 +50,13 @@ class CAASMitigation(_ReaderWindowed):
     def scoring_params(self) -> dict:
         return self.config.scoring_params()
 
+    def scoring_params_for(self, level: InputLevel) -> dict:
+        # A point detector takes the point path (ADR-081), named by its own settings, so a
+        # window-level scoring directory and its decisions are exactly what they were.
+        if level is InputLevel.RAW:
+            return self.config.point_scoring_params()
+        return self.scoring_params
+
     def _window_gate(self):
         folded: set[tuple[str, int]] = set()
         protect_c = self.config.protect_completeness
@@ -73,16 +83,11 @@ class CAASMitigation(_ReaderWindowed):
         return gate
 
     def _score(self, detector, data: SeriesData, settings):
-        readings = self._readings(data)
         if detector.level is InputLevel.RAW:
-            gate = (
-                (lambda r: not r.get("duplicate_suspect"))
-                if self.config.protect
-                else (lambda r: True)
-            )
-            return score_series(
-                detector, data, readings=readings, update_gate=gate, settings=settings
-            )
+            from vigil.caas.points import score_points
+
+            return score_points(detector, data, self.config)
+        readings = self._readings(data)
         windower = _ReaderWindows(lateness_ms=self.config.horizon_ms)
         windows = [w for r in readings for w in windower.add(r)]
         rows = score_series(

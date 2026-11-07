@@ -22,6 +22,8 @@ pipeline-state signals in them -- never ground truth. The baselines (RQ3):
                   "evaluation delay").
   gate            the pipeline's windows, with alerts suppressed on any window the
                   reconciliation signals call incomplete or duplicate-suspect.
+  point-reorder   point detectors only: hold each reading until its slot settles on the
+                  pipeline's watermark, then score and fold in event-time order (ADR-081).
 
 The reader-side windows use the job's geometry and the pipeline's own watermark (carried on
 every delivered reading) as their clock, so "on time" means what it means to the job. They are
@@ -64,6 +66,11 @@ class Mitigation:
     def scoring_params(self) -> dict:
         """The parameters that change what is scored, which name the output directory."""
         return self.params
+
+    def scoring_params_for(self, level: InputLevel) -> dict:
+        """The same, for a detector at `level`; only CAAS scores points and windows by
+        different rules."""
+        return self.scoring_params
 
     def score(self, detector, data: SeriesData, *, settings=None) -> list[dict]:
         rows = self._score(detector, data, settings)
@@ -398,6 +405,35 @@ class ReaderWindowsOnly(_ReaderWindowed):
     name = "reader-windows"
 
 
+class PointReorder(Mitigation):
+    """Reordering alone, for point detectors: every forwarded reading is held until its slot
+    settles on the pipeline's watermark, then scored and folded in event-time order, copies
+    included, and decided once, there. No provisional alert, no adaptive threshold, no
+    de-duplication: it is the baseline point-level CAAS has to beat (ADR-081)."""
+
+    name = "point-reorder"
+    allowed = ("horizon_ms",)
+
+    def _score(self, detector, data, settings):
+        from vigil.pifa.inputs import FORWARDED
+        from vigil.pifa.settle import EventOrderSettler, settled_row
+
+        if detector.level is not InputLevel.RAW:
+            raise ValueError(
+                f"point-reorder orders readings for a point detector; {detector.name} scores "
+                f"{detector.level} input"
+            )
+        settler = EventOrderSettler(
+            detector, horizon_ms=int(self.params.get("horizon_ms", WINDOW_MS)), fold_copies=True
+        )
+        rows = []
+        for r in data.readings:
+            if r["disposition"] in FORWARDED:
+                settler.hold(r)
+            rows += [settled_row(held, score, at=r) for held, score in settler.advance(r)]
+        return rows
+
+
 MITIGATIONS: dict[str, type[Mitigation]] = {
     m.name: m
     for m in (
@@ -409,6 +445,7 @@ MITIGATIONS: dict[str, type[Mitigation]] = {
         ContentDedup,
         AllowedLateness,
         FixedDelay,
+        PointReorder,
     )
 }
 

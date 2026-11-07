@@ -28,6 +28,19 @@ def ablation_grid() -> list[dict]:
     return out
 
 
+def point_ablation_grid() -> list[dict]:
+    """The same for point-level CAAS (ADR-081): all 2^3 combinations of P1, P2 and P3. Only
+    P3 changes the scores, so the eight need two scoring runs."""
+    out = []
+    for provisional, trailing, protect in itertools.product((False, True), repeat=3):
+        out.append(
+            CAASConfig(
+                point_provisional=provisional, point_trailing=trailing, point_protect=protect
+            ).as_dict()
+        )
+    return out
+
+
 def sensitivity_grid(spec: dict[str, list]) -> list[dict]:
     """One-at-a-time sweeps around the defaults: for each named setting, every listed value
     with everything else at its default. The defaults themselves appear once."""
