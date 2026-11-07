@@ -791,8 +791,97 @@ Applied with every default, each run against its clean reference scored the same
 ### Action Items
 1. [x] Commit this ADR as Proposed (`ab784a1`).
 2. [x] Architect review: Accepted with criterion (2) amended, before any code.
-3. [ ] Implement P1 to P3 and `point-reorder` with the tests above; full suite passes.
-4. [ ] Dev evaluation; record EARNS / DOES-NOT-EARN in `docs/PROGRESS.md` section 0.
+3. [x] Implement P1 to P3 and `point-reorder` with the tests above (`c780a8a`); suite without the integration tests 962 passed (Docker was not running, so those were not run).
+4. [x] Dev evaluation: **DOES-NOT-EARN** (`07dce47`); criterion (3) failed. Follow-up: ADR-082.
+
+## ADR-082 - Point-level CAAS default is P1 + P3; P2 off after its dev failure
+
+**Status:** Proposed
+**Date:** 2026-11-07
+**Deciders:** the architect (Vaishnavi Chaughule). Drafted by the implementer at the architect's direction. Moves to Accepted only on the architect's review; no code is written before then.
+**Scope:** the default of one switch in `CAASConfig` (`point_trailing`), and a fresh pre-registered test of point-level CAAS. Amends ADR-081's defaults; everything else in ADR-081 stands. Window-level CAAS is unchanged.
+**Number:** ADR-080 stays reserved (`docs/PROGRESS.md` section 5 (b)), so this is ADR-082.
+
+> Nothing under "Decision" is built yet. "Context" was measured; the exploratory table is labelled as such and is not evidence for the decision's test.
+
+### Context (built and measured)
+
+ADR-081's dev evaluation (`07dce47`; zscore-point, defaults, Tuning, pipeline errors summed over the pilot's ten u10 series) was **DOES-NOT-EARN**: criteria (1) and (2) met, (3) failed.
+
+- **P2 caused the failure.** On stall10 caas added one pipeline-missed anomaly that `none` and `point-reorder` both detect: `300_TODS`, labelled 2,555 to 2,754 s. Its points at 2,681-2,690 s settled at 1.62-1.65, above tau 1.467 and below tau_eff 1.666, the threshold P2 raised after two stalls (trailing completeness 0.865).
+- **Without P2's harm, P1 and P3 did what they were built for.** Pipeline errors, none / point-reorder / caas (all three components): late10 16 / 0 / 0; dup5-eo 18 / 14 / 0; stall10 4 / 4 / 3 (2 false alarms, 1 miss).
+- **Cost** under caas and `point-reorder`: a confirmed point alert waits a median 38.0 s past its own event time (0 under `none`).
+
+### Exploratory, not evidence: P1 + P3 on the same dev runs
+
+P2 is a decision setting (ADR-081), so P1 + P3 is read from the caas versions already scored for ADR-081 with `point_trailing=False`; nothing was re-scored. These are the runs the design was made on, and this table was computed **after** the dev result was known, so it says what P1 + P3 does there and nothing more.
+
+| run | mitigation | FA | M | E | recovered | lag (s) | P / C / R / S / U |
+|---|---|---|---|---|---|---|---|
+| late10 | none | 16 | 0 | 16 | 0 | 0.0 | - |
+| late10 | point-reorder | 0 | 0 | 0 | 0 | 38.0 | - |
+| late10 | caas P1 + P3 | 0 | 0 | 0 | 0 | 38.0 | 2088 / 413 / 1671 / 24 / 4 |
+| stall10 | none | 4 | 0 | 4 | 0 | 0.0 | - |
+| stall10 | point-reorder | 4 | 0 | 4 | 0 | 38.0 | - |
+| stall10 | caas P1 + P3 | 4 | 0 | 4 | 0 | 38.0 | 1789 / 490 / 1287 / 22 / 12 |
+| dup5-eo | none | 18 | 0 | 18 | 0 | 0.0 | - |
+| dup5-eo | point-reorder | 14 | 0 | 14 | 0 | 38.0 | - |
+| dup5-eo | caas P1 + P3 | 0 | 0 | 0 | 0 | 38.0 | 2098 / 414 / 1680 / 26 / 4 |
+
+Columns as in `docs/PROGRESS.md` section 0: FA / M pipeline false alarms / missed, E their sum, lag the median confirmation frontier minus the point's event time, P / C / R / S / U provisionals raised / confirmed / retracted, alerts raised at settle, unsettled units. P1 + P3 adds no missed anomaly on any of the three runs, and leaves stall10 exactly where `none` and `point-reorder` leave it.
+
+### Decision
+
+- `CAASConfig.point_trailing` defaults to **False**. `point_provisional` (P1) and `point_protect` (P3) stay on. The point-level default label becomes `caas-pt-PS`.
+- **P2 stays as a switch**, for the ablation, and is reported as a **negative result**: on the dev runs it cost a true anomaly after stalls, and its one gain -- stall10's false alarms 4 to 2 -- came with that miss, for a net of 4 to 3 errors.
+- **Stall gaps for point detectors are OPEN.** This ADR does not fix them: P1 + P3 is not expected to change stall10, where sorting changes nothing and the drift comes from readings the pipeline dropped. A "hold, don't raise" variant of P2 -- delay the decision while trailing completeness is low instead of raising tau -- is **future work, not built here**.
+- Nothing else in ADR-081 changes: P1, P3, the settling clock, `point-reorder`, the leakage rule, the defaults W 200 and cadence warm-up 120 (now used only when P2 is switched on).
+- The scoring directory does not change: P2 is a decision setting, so `caas-pt-PS` and `caas-pt-PTS` share one scoring run.
+
+### Pre-registered criterion (verbatim, fixed before any new run exists)
+
+> On FRESH Tuning series (the TSB-AD-U Tuning series that pass the pilot's selection rule and are NOT in the pilot's u10 list), zscore-point, conditions late10, stall10, dup5 (at-least-once, drop, 20x, 1 repeat), CAAS with P1+P3 "earns its place" if ALL of:
+>  (1) E(caas) < E(none) on late10 AND on dup5;
+>  (2) E(caas) < E(point-reorder) on dup5;
+>  (3) caas adds 0 pipeline-missed anomalies vs none, summed over all three conditions.
+> stall10 is reported, not judged (P1+P3 is not expected to change it).
+
+**The fresh series, pinned now** (computed from the benchmark's Tuning list and the rule in `configs/pilot.yaml`: first labelled anomaly at or after the training span and before the 6,000-point cut; 24 Tuning series pass, 10 are the pilot's, these 14 remain; all univariate):
+`004_NAB_id_4_Facility_tr_1007_1st_1437`, `007_NAB_id_7_Traffic_tr_624_1st_2087`, `012_NAB_id_12_Synthetic_tr_1007_1st_2787`, `021_NAB_id_21_WebService_tr_500_1st_565`, `045_WSD_id_17_WebService_tr_2566_1st_2666`, `070_WSD_id_42_WebService_tr_2102_1st_2202`, `146_MSL_id_7_Sensor_tr_554_1st_1172`, `347_UCR_id_45_Sensor_tr_2851_1st_5365`, `386_UCR_id_84_Environment_tr_2046_1st_5703`, `543_SMAP_id_13_Sensor_tr_2020_1st_4550`, `573_YAHOO_id_23_Synthetic_tr_500_1st_623`, `583_YAHOO_id_33_WebService_tr_500_1st_1616`, `643_YAHOO_id_93_WebService_tr_500_1st_1038`, `864_OPPORTUNITY_id_23_HumanActivity_tr_895_1st_995`.
+
+**How it is applied.** Conditions as the bcheck and pilot defined them: late10 = 10 % late, exponential delay scale 9,000 ms, min 6,000 ms; stall10 = source stalls of 60 s over 10 % of the sources' span; dup5 = 5 % re-sent, gap uniform 0 to 20 s. 6,000 points, 1 s interval, seed 20261011. Each run against its own clean reference (exactly-once, no faults, same late policy and speed), scored the same way, thresholds calibrated on that reference (q 0.99, as `calibrate.py`). E = pipeline false alarms + pipeline missed (METRICS.md section 4), summed over the 14 series. (3) counts, per labelled anomaly, those pipeline-missed under caas and not under `none`. Defaults only; nothing tuned after a result.
+
+**What it can and cannot show.** These series played no part in designing P1 or P3 or in choosing this default. One caveat stated now: `004_NAB_id_4` was in the late and stall smoke runs (`f26779b`), which were plumbing checks with no labelled outcome computed. One repeat, 14 series, Tuning only: a pass says P1 + P3 holds on series it was not built on, not that it generalises to Eva (ADR-071).
+
+### Options Considered
+
+#### Option 1: P1 + P3 as the default, P2 off but kept (chosen)
+**Pros:** removes the dev runs' late and duplicate errors without the miss P2 caused; P2's result stays reproducible in the ablation. **Cons:** stall gaps stay unaddressed for point detectors.
+
+#### Option 2: keep P2 on and re-tune W or kappa
+**Rejected:** tuning a parameter after seeing its dev failure, on the same runs (ADR-071's rule).
+
+#### Option 3: remove P2
+**Rejected:** a negative result is reported, and the ablation needs the switch to show it.
+
+#### Option 4: "hold, don't raise" P2
+**Deferred:** a new mechanism with its own design and test; not built here.
+
+### Consequences
+- **Easier:** the point-level default is the part of ADR-081 that did not cost a detection on the dev runs.
+- **Harder:** point detectors keep the stall-gap false alarms (stall10 4 errors on the dev runs, unchanged).
+- **Cost:** the 38 s confirmation wait is unchanged.
+- **Analysis:** the pilot's old point-level CAAS score directories, scored before ADR-081, now raise in the analysis (`c780a8a`); they must be re-scored or excluded before the pilot's analysis is re-run.
+
+### Validation plan
+- Code: `point_trailing` default False; tests updated to name P2 where they test it; full suite with the Docker stack up, integration tests included.
+- `experiments/pifa/configs/bcheck2.yaml`: the 14 fresh series, conditions late10, stall10 and dup5 under at-least-once, `drop`, 20x, 1 repeat; committed before any run. Stage 1 into `runs/bcheck2/`; zscore-point under `none`, `point-reorder` and `caas` into `scores/bcheck2/`; calibrated on its own clean reference. The criterion applied mechanically: EARNS or DOES-NOT-EARN.
+
+### Action Items
+1. [ ] Commit this ADR as Proposed.
+2. [ ] Architect review: Accepted, or changed, before any code.
+3. [ ] Change the default, update tests, full suite with integration tests.
+4. [ ] `bcheck2.yaml` committed before any run; Stage 1, scoring, calibration; criterion applied; result in `docs/PROGRESS.md` section 0.
 
 ---
 *Living log. Supersede, don't rewrite.*
