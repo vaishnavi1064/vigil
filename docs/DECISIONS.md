@@ -558,128 +558,175 @@
 **Alternatives:** rsync (not on this machine); a clone on Explorer (no remote exists, and a pushed .git would need `safe.directory` there as well); separate sessions for code and runs (rejected by the architect: a prompt per connection); GPU scoring for the pilot (no GPUs free, and moving some pilot tasks to fp16 later would put two numerics in one comparison); the fp16 check inside setup (rejected: setup would wait on the GPU queue); calibrate and analyze on Explorer as a dependent job (rejected: they are CPU-light, and results stay produced in one place); resuming on run_meta alone (rejected: a re-derived run keeps its condition hash; what the scores depend on is the inputs).
 **Consequences:** Tested without Explorer (`tests/test_pifa_explorer.py`). Through a stand-in ssh that runs the remote half locally: push and pull each use exactly one connection; the pushed tree carries HEAD's SHA and the partition; a second push keeps the previous tree, replaces the runs and leaves scores alone; pull brings scores and logs back; a blank setting stops the script before any connection. Against stand-in `module`, `conda` and `sbatch`: the pilot is submitted as three CPU arrays (0-6, 7-13, 14-20) with explicit wall times and log paths, `--gpu` moves only the sequence detector to a V100, and nothing is submitted while a Stage-1 run is missing. Every SLURM file starts from the anaconda module, uses no `srun` or `salloc`, names `~/vigilrun` only in comments, has LF endings and parses. Run here: `check_bench_env.py` passed in `.venv-bench` (15 pins; all five sequence models loaded and scored offline), and `check_fp16.py` on the pilot's `reference-3e2101c01b-r0` on this laptop's RTX 3050 Ti compared 1,179 windows at a median relative difference of 0.025 % and a rank correlation of 0.999998 with no fp16-only NaN -- consistent with ADR-067, and still not a V100 measurement. **Nothing has been pushed to or run on Explorer.** Costs: every push re-sends all of a matrix's runs (128 MB for the pilot), since without rsync nothing sends differences; the push guard relies on job names beginning `vigil-pifa`; and with `HF_HUB_OFFLINE=1` a model missing from `HF_HOME` fails its task instead of downloading.
 
-## ADR-079 - CAAS v2 — cadence-based expected count (A) and late penalty only while incomplete (C)
+## ADR-079 - CAAS v2: cadence-based completeness for the wait (A) and the late penalty only while incomplete (C)
 
-**Status:** Proposed
-**Date:** 2026-11-03
-**Deciders:** Vaishnavi Chaughule (sole author). Moves to Accepted only after the pilot go/no-go.
-**Scope:** CAAS window signals and component 2. Detectors and the Flink pipeline are unchanged.
+**Status:** Accepted (amended 2026-11-08)
+**Date:** 2026-11-03 (Proposed); accepted 2026-11-08
+**Deciders:** the architect (Vaishnavi Chaughule). Drafted by the implementer; accepted by the architect with the amendments below, before any code.
+**Scope:** window-level CAAS only.
+- **What changes:**
+  - (A) the completeness that CAAS's wait and its component 3 update gate read;
+  - (C) the late term of component 2.
+- **What does not change:**
+  - Point (RAW) detectors take the point path (ADR-081, ADR-082), so zscore-point results do not change. ADR-081's P2 is the point-level analogue of A, and it is off.
+  - The detectors and the Flink pipeline.
+- **Why now:** built under ADR-083's option A, before the freeze.
 
-> Nothing under "Decision" is built yet. Everything under "Context" was measured on 2026-11-03.
+> Nothing under "Decision" is built yet. "Context" was measured on 2026-11-03 (smoke run) and 2026-11-04 (B-check).
 
 ### Context (built and measured)
 
-Smoke run `smoke-stall-r0` (commit `6a20735`, Tuning split, 2 TSB-AD-U series, 5 stalls of 60 s,
-30 s windows sliding every 10 s):
+**Smoke run** `smoke-stall-r0` (commit `6a20735`, Tuning split, 2 TSB-AD-U series, 5 stalls of 60 s, 30 s windows sliding every 10 s):
 
-- 5 of 565 interior windows were short (21-27 of 30 readings). The live signal reported
-  completeness 1.0 for all 5.
+- 5 of 565 interior windows were short (21-27 of 30 readings). The live signal reported completeness 1.0 for all 5.
 - Windows lying fully inside a stall never fired. Example, stall-0001: 4 consecutive windows missing.
 - 26 of the 60 readings held in stall-0001 were dropped as late.
-- Cause: `expected_in_span` (signals.py:164-183) counts a reading as missing only when a later
-  sequence number has arrived. During a stall nothing arrives, so nothing counts as missing.
-- When the backlog is released, `u_late` is nonzero on 465 of 1022 stall versions and sits at
-  its 0.5 cap on 330 of them (11 first firings, 319 revisions), so tau_eff = 1.5 x tau on exactly
-  the windows where the delayed data, and any anomaly in it, first appears. All 465 overlap a
-  stall episode.
-- The CAAS horizon defaults to 30 s (caas/config.py:20); the smoke stall held readings for 60 s.
-- By contrast, `smoke-late-r0` flagged 166 of 166 short windows correctly. Late data is handled;
-  stalls are not.
+- **Cause:** `expected_in_span` (signals.py:164-183) counts a reading as missing only when a later sequence number has arrived. During a stall nothing arrives, so nothing counts as missing.
+- **The late penalty after the stall:** when the backlog is released, `u_late` is nonzero on 465 of 1022 stall versions and sits at its 0.5 cap on 330 of them (11 first firings, 319 revisions). So tau_eff = 1.5 x tau on exactly the windows where the delayed data, and any anomaly in it, first appears. All 465 overlap a stall episode.
+- The CAAS horizon defaults to 30 s (caas/config.py:21); the smoke stall held readings for 60 s.
+- **By contrast,** `smoke-late-r0` flagged 166 of 166 short windows correctly. Late data is handled; stalls are not.
 
-Evidence: docs/PIFA_PREP_NOTES.md (DRAFT), Task 3 section.
+**B-check** (`77eefe7`, the pilot's ten u10 series, stall10, zscore): the same blind spot at scale. 355 windows never fired against the reference, and all 80 short windows reported completeness 1.0.
+
+**ADR-081's dev evaluation** (`07dce47`): its P2 raised the point threshold from a cadence-based trailing completeness, and that cost a true anomaly after stalls. On `300_TODS`, tau 1.467 was raised to 1.666 and the anomaly was missed although `none` detected it. A completeness that *raises tau* after stalls is a measured failure mode in this project.
+
+Evidence: `docs/PIFA_PREP_NOTES.md` (DRAFT), Task 3 section; `docs/PROGRESS.md` section 0 (B-check, ADR-081 dev evaluation).
 
 ### Decision
 
-Add two changes to CAAS, each behind its own switch. **Defaults keep today's behaviour**, so every
-existing result reproduces unchanged.
+Two changes to window-level CAAS, each behind its own switch. **Both default to off**, so every existing result reproduces unchanged. A later commit turns both on only if v2 enters the freeze (validation below), as ADR-082 changed a point-level default.
 
-#### (A) Cadence-based expected count: `expected_from_cadence` (default: false)
-- Per channel, estimate the reading interval causally from the last K delivered distinct readings
-  (median event-time spacing). Uses delivered records only, never fault logs or labels.
-- expected = max(reconciled expected, round(window_ms / cadence)).
-- Applied only after K readings have been seen and only when the cadence is stable
-  (spacing coefficient of variation <= `cadence_max_cv`). Otherwise falls back to today's count.
-- Effect: a window cut short by a stall reads as incomplete when it fires
-  (for example 24/30 -> completeness 0.8), so component 1 raises a provisional alert and waits.
+#### (A) Cadence-based completeness for the wait and the update gate: `expected_from_cadence` (default false)
+- **Cadence estimate:** per channel, the reading interval is estimated causally from the last K = 120 delivered distinct readings (median event-time spacing).
+  - It uses delivered records only, never fault logs or labels.
+  - It applies only after K readings have been seen, and only while the spacing's coefficient of variation is <= `cadence_max_cv` = 0.1. Otherwise A falls back to the reconciled count.
+- **Cadence completeness** = observed / max(reconciled expected, round(window_ms / cadence)).
+- **It drives only two things:**
+  - the wait: `is_complete`, which decides provisional, confirm and retract;
+  - component 3's update gate, so a stall-shortened window does not update the detector's state.
+- **It never enters the adaptive threshold.** `w_missing` keeps reading v1's reconciled completeness, so A never raises tau.
+  - **Why:** ADR-081's P2 raised the threshold from a cadence-based completeness and cost a true anomaly after stalls (Context).
+  - **Why it would bite here:** under `drop` with 60 s stalls, longer than the 30 s horizon, a stall-shortened window may never become complete, because its held readings are dropped as late. `_decide_window` lets a window that never completes alert only if it cleared tau_eff while incomplete. A threshold raised there would turn a v1 detection into a v2 miss.
+  - So A makes CAAS wait; it does not make CAAS harder to convince.
+- **Both completeness values travel on every scored row:** v1's reconciled one, and the cadence one when A is on. Decision code reads whichever the switch says.
+  - Through the update gate, A changes what is scored, so it joins the scoring settings when protection is on.
+  - With protection off, the gate ignores completeness, so one scoring directory serves A on and A off.
+  - **Window CAAS scoring directories per detector: 3** ({S on, A on}, {S on, A off}, {S off}).
+- **Effect:** a window cut short by a stall reads as incomplete when it fires (for example 24/30 -> 0.8). Component 1 raises a provisional alert and waits, and component 3 keeps the short window out of the detector's state.
 
-#### (C) Late penalty only while incomplete: `late_penalty_when_complete` (default: true)
-- When set to false, the `u_late` term applies only to versions that are not complete
-  (`is_complete` is false). A version complete by reconciliation is judged against the base tau,
-  however late its readings arrived.
-- Effect: once the backlog fills a window, an anomaly in it is judged at the normal bar.
-  Detection is delayed by the stall, not suppressed by it.
+#### (C) Late penalty only while incomplete: `late_penalty_only_incomplete` (default false)
+- When true, the `u_late` term applies only to versions that are not complete (`is_complete` false; A's notion of complete when A is on).
+- A version that is complete is judged against the base tau, however late its readings arrived.
+- **Effect:** once the backlog fills a window, an anomaly in it is judged at the normal bar. Detection is delayed by the stall, not suppressed by it.
 
 A and C work as a pair: A tells CAAS to wait; C judges fairly once the wait ends.
 
+#### Labels
+The v2 switches add their own letters to `CAASConfig.label`: **K** for A (cadence) and **L** for C (late penalty only while incomplete).
+- v1's default keeps `caas-PAS`, and all on is `caas-PASKL`, so v1 and v2 never share a label.
+- `point_label` is unchanged.
+
+#### Two ablations
+- **On Tuning:** the 2 x 2 {A off, on} x {C off, on}, with P, A (adaptive) and S on. It is the validation below.
+- **On Eva:** ADR-083's one-off design. All on, each single component off (P, A, S, v2-A, v2-C), and all off; C = 6.
+
 ### Options Considered
 
-#### Option 1: A + C, separate switches (chosen)
+#### Option 1: A + C, separate switches, A for the wait and update gate only (chosen)
 | Dimension | Assessment |
 |---|---|
-| Complexity | Low-Med: two signal/threshold changes in existing modules |
-| Cost | A changes completeness, which drives the C3 update gate, so C3-family runs need new forward passes |
-| Risk | Low: defaults preserve current behaviour |
-| Evaluability | High: 2 x 2 ablation isolates each change |
+| Complexity | Low-Med: one signal and one threshold change in existing modules, plus a second completeness value on scored rows |
+| Cost | A changes the C3 update gate, so CAAS needs a third scoring directory per window detector |
+| Risk | Low: defaults off preserve current behaviour; A cannot raise tau |
+| Evaluability | High: a 2 x 2 on Tuning, and ADR-083's one-off ablation on Eva |
 
-**Pros:** fixes both observed problems; small; ablatable.
-**Cons:** A assumes a regular reporting rhythm; does not reveal windows that never fire.
+**Pros:** fixes both observed problems; small; ablatable; avoids the failure P2 showed.
+**Cons:** A assumes a regular reporting rhythm. It does not reveal windows that never fire. A window that never completes is still judged at v1's tau_eff.
 
 #### Option 2: (B) Missing-window signal
 Flag a slide-grid window that should have fired by the watermark but did not.
 
 **Pros:** the only option that makes never-fired windows visible.
-**Cons:** a new signal type, larger and riskier. **Deferred** until A + C is measured.
+**Cons:** a new signal type, larger and riskier. **Deferred,** and outside ADR-083's freeze.
 
 #### Option 3: Lower `w_late` globally
-**Pros:** one-line change.
-**Cons:** also weakens the penalty while windows are genuinely incomplete, when it is justified. **Rejected.**
+**Pros:** a one-line change.
+**Cons:** it also weakens the penalty while windows are genuinely incomplete, when the penalty is justified. **Rejected.**
 
 #### Option 4: Change nothing, report only
 **Pros:** no new code.
-**Cons:** leaves a known suppression of anomalies on released data. **Rejected as the end state**;
-kept as the "before" baseline in the ablation.
+**Cons:** leaves a known suppression of anomalies on released data. **Rejected as the end state**; kept as the "before" baseline (v1) in both ablations.
+
+#### Option 5: A also feeds the adaptive threshold (the Proposed text's A)
+**Rejected (architect, 2026-11-08):** it is the mechanism by which P2 cost a true anomaly (Context), and it would bite hardest exactly where windows never complete.
 
 ### Trade-off Analysis
-Option 1 addresses both measured failures (false "complete" before a stall, over-penalised windows
-after it) with the least new machinery, and every effect can be separated in the ablation.
-Option 2 covers the remaining gap but costs more and should only be added if A + C leave a
-measurable hole. The Task 2 coefficient corrections (duplicate term about 2x the derived inflation;
-missing term without null inflation) are a **separate ADR**, so each change can be ablated alone.
+- **Option 1** addresses both measured failures (a false "complete" before a stall, over-penalised windows after it) with the least new machinery, and every effect can be separated in the ablation.
+- **Option 2** covers the remaining gap but costs more.
+- **The Task 2 coefficient corrections** (the duplicate term about 2x the derived inflation; the missing term without null inflation) are **deferred** (ADR-083). v1's coefficients are kept, and the mismatch is reported as a limitation.
 
 ### Consequences
-- **Easier:** stalls become visible at fire time for windows that fire short; anomalies in released
-  data are judged at the normal threshold.
-- **Harder:** two new parameters (K, `cadence_max_cv`), tuned on Tuning only.
-- **Threat to validity:** TSB-AD replay is perfectly regular (event time = index x interval), so A
-  will look better here than on irregular real sensors. Add a jittered-cadence check.
-- **Edges:** A can mark series-start and series-end windows incomplete. Warm-up of K readings and
-  the existing expire logic must cover them; check on the clean reference.
-- **Horizon:** C only helps if the backlog arrives within the CAAS horizon. A stall longer than the
-  horizon still loses those windows. Measure horizon vs stall length.
+- **Easier:** stalls become visible at fire time for windows that fire short; such windows stop updating the detector's state; anomalies in released data are judged at the normal threshold.
+- **Harder:** two new parameters, K = 120 and `cadence_max_cv` = 0.1. They were fixed by the architect before any code and are used unchanged in the validation.
+- **Limitation (stated, not tested):** TSB-AD replay is perfectly regular (event time = index x interval), so A will look better here than on irregular real sensors. The jittered-cadence check is dropped from the validation and reported as a limitation.
+- **Edges:** A can mark series-start and series-end windows incomplete. The warm-up of K readings and the existing expire logic must cover them. Criterion (1) checks the clean reference, and edges are reported separately.
+- **Horizon:** C helps only if the backlog arrives within the CAAS horizon. Under the matrix's 60 s stalls with the 30 s horizon, windows whose held readings are dropped never complete. A makes them wait; C cannot help them; they are decided at v1's tau_eff. The stall-duration sweep measures how much of this there is.
 - **Still invisible without B:** windows that never fire.
 
-### Validation plan (fixed before any code is written)
-Tuning split only. Freeze every parameter, then one run on Eva.
+### Validation plan (fixed 2026-11-08, before any code)
 
-- Ablation: {A off, A on} x {C off, C on}.
-- Stall-duration sweep: 15, 30, 60, 120 s, plus horizon vs stall length.
-- Acceptance criteria:
-  1. Clean reference: no additional windows flagged incomplete, apart from series-edge windows
-     (reported separately).
-  2. Stall runs: short windows flagged incomplete move from 0 toward the ground-truth count
-     (measured, not assumed).
-  3. Recall on anomalies inside stalled spans does not drop vs today's CAAS; detection delay
-     reported per stall length.
-  4. False-alarm rate on stall and late runs reported for all four ablation cells.
-- If a criterion fails, report it. Do not change the criteria after seeing Eva.
+**Runs.**
+- **Series:** the 24 TSB-AD-U Tuning series that pass the pilot's selection rule.
+- **Conditions:** floor `clean-eo`; `stall5` and `stall10` (60 s stalls); `late10`; `dup5`.
+- **Pipeline:** exactly-once, `drop`, 20x, R = 1.
+- **Stall-duration sweep at 10 %:** stalls of 15, 30, 60 and 120 s. The 60 s point is `stall10` itself.
+- **Detectors:** the window detectors, zscore and chronos-bolt-tiny.
+- **CAAS settings:** the 2 x 2 {A} x {C} with P, A (adaptive) and S on. v1 is A and C off; v2 is A and C on.
+- **Data:** Tuning only, no Eva data.
+
+**Criterion** (pre-registered by the architect, verbatim):
+> On the Tuning validation runs, v2 (A+C on) "enters the freeze" if ALL of:
+> (1) clean reference: 0 additional interior windows flagged incomplete (series edges reported separately);
+> (2) stall runs: >= 80% of short interior windows flagged incomplete at fire time (ground truth from faults.parquet, evaluation only; v1 = 0%);
+> (3) v2 adds 0 pipeline-missed anomalies vs v1, summed over all validation runs;
+> (4) E(v2) <= E(v1) on every condition, AND E(v2) < E(v1) summed over the stall runs (if E(v1) = 0 there: "no effect to remove", not judged; then (1)-(3) decide).
+> False alarms in every 2x2 cell reported, not judged. Otherwise v2 is reported as a negative result, switches kept, freeze goes ahead with v1.
+
+**How it is applied.**
+- **E** = pipeline-induced false alarms + pipeline-induced missed anomalies (METRICS.md section 4), summed over the 24 series.
+- **`faults.parquet`** is read only by the evaluation, never by CAAS (ADR-081's leakage rule).
+- **Three readings by the implementer, for the architect to confirm before any validation run:**
+  - "the validation runs" are the four conditions plus the sweep's 15, 30 and 120 s runs;
+  - "the stall runs" are `stall5`, `stall10` and those three sweep runs;
+  - the criterion is applied to each window detector separately, and v2 enters the freeze only if all four parts hold for both zscore and chronos-bolt-tiny.
+- If a part fails, it is reported. The criterion is not changed after any result.
+
+**Amendment (architect, 2026-11-08, before any code).** Changes from the Proposed text (`ef3aeaf`):
+- A drives only the wait and the update gate, and `w_missing` keeps v1's completeness. Option 5 records the rejected alternative.
+- The criterion was replaced by the pre-registered one above. The old criteria 2 and 4 were not pass/fail, and criterion 3 looked only inside stalled spans.
+- K = 120 and `cadence_max_cv` = 0.1 were fixed. Switch C was renamed from `late_penalty_when_complete` (default true) to `late_penalty_only_incomplete` (default false). Both v2 switches default to off, and v2 has its own label letters.
+- The scope is windows only; the two ablations and three scoring directories are stated.
+- The validation runs were fixed, and the jitter check dropped to a limitation.
+- The status, the deciders and the action items were updated: the pilot was NO-GO (`a387c78`), the decision to continue is ADR-080's, and v2 is built because ADR-083 chose option A.
+- Context: the B-check and ADR-081's dev evaluation were added, and the `config.py` line was corrected.
 
 ### Action Items
-1. [ ] Commit this ADR as Proposed, after docs/PIFA_PREP_NOTES.md is committed.
-2. [ ] Pilot go/no-go. If go, change Status to Accepted.
-3. [ ] Implement A and C behind switches, with unit tests; defaults unchanged; full suite passes.
-4. [ ] Run the ablation and stall sweep on Tuning; tune K and `cadence_max_cv`; freeze.
-5. [ ] Write the separate ADR for the Task 2 coefficient corrections.
-6. [ ] Revisit Option 2 (B) after step 4.
+1. [x] Commit this ADR as Proposed (`ef3aeaf`).
+2. [x] Accepted (amended 2026-11-08) under ADR-083's option A, before any code. This replaces "pilot go/no-go": the pilot was NO-GO, and ADR-080 decided to continue.
+3. [ ] Implement A and C behind switches, both off by default, with:
+   - both completeness values on scored rows;
+   - A in the scoring settings when protection is on;
+   - the K and L label letters;
+   - unit tests, each failing on today's code where it changes behaviour;
+   - the full suite.
+4. [ ] Validation:
+   - the config committed before any run;
+   - Stage 1 on Tuning, then scoring and calibration;
+   - the criterion applied mechanically;
+   - the result in `docs/PROGRESS.md`.
+5. [x] Task 2 coefficient corrections: **deferred** by ADR-083. v1's coefficients are kept, and the mismatch is reported as a limitation.
+6. [ ] Revisit Option 2 (B) after item 4. It is outside ADR-083's freeze.
+7. [ ] Only if v2 enters the freeze: one commit that turns both v2 switches on by default, before the freeze.
 
 ## ADR-081 - Point-level CAAS: provisional-then-settle, trailing cadence completeness, event-order protection
 
@@ -1134,8 +1181,9 @@ No observed excess is negative. **Zero in every series** (power 0 by constructio
 - **CAAS ablation, point:** decided from two scoring directories (P3 on and off), covering the 2^3 grid over P1, P2 and P3.
 - **CAAS ablation, window** (amended): **not a full factorial**. All on, each single component off (P, A, S, v2-A, v2-C), and all off.
   - S needs its own scoring directory (protect is scoring-level).
-  - Whether v2-A also needs one depends on how ADR-079 builds it, since A changes the completeness that protection reads. That is fixed when A + C are built.
-- **Scoring directories per detector:** 10 for zscore and chronos-bolt-tiny, 8 for zscore-point, plus any v2-A directory ADR-079's build requires.
+  - v2-A needs one too, because it changes the completeness that protection reads (ADR-079).
+  - So window CAAS has three scoring directories per detector: {S on, A on}, {S on, A off}, {S off}.
+- **Scoring directories per detector:** 11 for zscore and chronos-bolt-tiny (10 before ADR-079's acceptance), 8 for zscore-point.
 - **Parameters** are the pilot's values or the code defaults, with nothing tuned on Eva. CAAS uses the setting frozen by the Tuning sweep (section 5, item 7).
 
 **3. Holm families and their C.** Every family is at or under ADR-080's C <= 10 once the three analysis changes below are made.
@@ -1165,16 +1213,16 @@ No observed excess is negative. **Zero in every series** (power 0 by constructio
 | Stage 1 runs | 34 (32 pipeline, 2 derived) | 136 (128 pipeline, 8 derived) | `run_matrix.py plan` on the draft; the fallback is 4 batches, each with its own references and floors |
 | Stage 1 time | ~3.1 h (plan's bound 3.0 h) | ~12.3 h | 32 or 128 runs x ~345 s, measured at 10 and 14 series. That 60 series also take ~345 s is what the gate tests |
 | Throughput gate | 2 runs, ~12 min | -- | `gate60.yaml`, plan bound 0.2 h |
-| Stage 2 tasks | 28 with per-level mitigation lists (33 as today's cartesian product) | same | |
-| chronos-bolt-tiny (CPU fp32) | 11.4 M units; **2.7-43 h** model time over 10 tasks | same: equal run-series count | see below |
+| Stage 2 tasks | 30 with per-level mitigation lists (36 as today's cartesian product) | same | |
+| chronos-bolt-tiny (CPU fp32) | 13.3 M units; **3.1-51 h** model time over 11 tasks | same: equal run-series count | see below |
 | zscore-point (CPU) | ~35 min | same | bcheck2 on this laptop: 19 s for 168 (run, mitigation, series) cells, so 16,320 cells x 0.113 s x 1.13 for longer series |
 | zscore (CPU) | under an hour, **not measured** | same | 20,400 cells with about a tenth of zscore-point's units each; z-score has no scorer timer |
 | Disk: runs | ~0.5 GB | ~0.5 GB | 2.8 MB per pilot run x 5.3 x 34 |
-| Disk: scores | ~4.6 GB | ~4.6 GB | per-detector pilot sizes x 5.3 x 34/35, per-directory counts; point-CAAS directories 1.8x `none` (bcheck2) |
+| Disk: scores | ~4.8 GB | ~4.8 GB | per-detector pilot sizes x 5.3 x 34/35, per-directory counts; point-CAAS directories 1.8x `none` (bcheck2) |
 | Docker / Kafka volumes | **not measured** | | Docker was not running |
 
 **chronos-bolt-tiny in detail.**
-- **Units:** 0.95 M per baseline directory and 1.9 M per CAAS directory, from 34 runs x 5.3 x the pilot's 5,283 units per run (CAAS has two versions per window).
+- **Units:** 0.95 M per baseline directory and 1.9 M per CAAS directory (8 baseline and 3 CAAS directories), from 34 runs x 5.3 x the pilot's 5,283 units per run (CAAS has two versions per window).
 - **Rate:** the pilot's scorer timer on Explorer CPU (`scores/_logs/pilot`) gave 0.85 ms per unit for 5 of 7 tasks and 13.7 ms for `reader-windows`. Why `reader-windows` is 15x slower is not known.
 - **Note (non-blocking, architect):** find out why `reader-windows` is about 15x slower per unit. `shards: 3` covers either rate, so the freeze does not wait for it.
 - **Per task:** up to 3.6 h, or 7.2 h for a CAAS directory, in the high case. That is over the pilot's 3 h SLURM limit, so Stage 2 should use `shards: 3`; tasks resume where they stopped anyway.
@@ -1188,7 +1236,7 @@ No observed excess is negative. **Zero in every series** (power 0 by constructio
    - Nothing is built for it before the freeze.
 3. **The `confluent_kafka` import made lazy, and the package pinned in `requirements-bench.txt`.** Stage 2 on Explorer imports it through `matrix` -> `stage1` -> `pipeline_run`.
 4. **Retry logging for the pre-run topic probe.**
-5. **Per-level mitigation lists in the matrix `score` section** (section 2). Without them Stage 2 has 33 tasks: 2 raise (`point-reorder` on the window detectors) and 3 repeat `none`.
+5. **Per-level mitigation lists in the matrix `score` section** (section 2). Without them Stage 2 has 36 tasks: 2 raise (`point-reorder` on the window detectors), 3 repeat `none`, and 1 repeats zscore-point's default CAAS (the A-off directory, which a point detector ignores).
 6. **The three analysis changes** in section 3: a floor per late policy with a family per block; an ablation family limited to CAAS variants, with a one-off window grid that includes the v2 switches; and, only if the gate fails, a floor matched per batch.
 7. **The Tuning sensitivity sweep (ADR-071),** with its rule unchanged.
    - `configs/sensitivity.yaml` predates the matrix format and names `chronos-bolt-small`. It is rewritten for this matrix's detectors before the sweep runs.
@@ -1229,6 +1277,12 @@ Costs of (A):
 - **The equivalence check (B-12) stays on the pre-freeze list.**
 - **A non-blocking note** to investigate the `reader-windows` rate.
 
+**Amendment (2026-11-08, from ADR-079's acceptance).** Window CAAS needs three scoring directories per detector, not two, because v2-A changes the update gate. The counts that follow changed:
+- scoring directories per window detector: 10 -> 11;
+- Stage 2 tasks: 28 -> 30 (cartesian product 33 -> 36);
+- chronos-bolt-tiny: 11.4 M -> 13.3 M units, and 2.7-43 h -> 3.1-51 h of model time;
+- scores on disk: ~4.6 -> ~4.8 GB.
+
 ### Options Considered
 
 #### Option 1: the matrix above, with RAW redundancies cut and the analysis changes made (chosen)
@@ -1249,13 +1303,13 @@ Costs of (A):
 ### Consequences
 - **Easier:** the full matrix is fully specified, with option A chosen. Its families, costs and pass rules are written down before any Eva data exists.
 - **Harder:** the build list (section 5) stands between this ADR and the Eva run. Under (A) it includes a new CAAS component and its Tuning validation.
-- **Cost:** a few laptop hours of Stage 1 and up to about 43 Explorer CPU hours for chronos-bolt-tiny. If the gate fails, Stage 1 grows to about 12 h.
+- **Cost:** a few laptop hours of Stage 1 and up to about 51 Explorer CPU hours for chronos-bolt-tiny. If the gate fails, Stage 1 grows to about 12 h.
 - **Risk:**
   - The gate may fail at 5.3x the pilot's read rate. The fallback is fixed, so a failure costs time, not a decision.
   - Four of the nine primary conditions have no prevalence estimate.
 
 ### Validation plan
-- `run_matrix.py plan` on the committed `full.yaml` reproduces the counts above: 14 conditions x 2 repeats, 34 Stage-1 runs, 28 Stage-2 tasks once per-level lists exist.
+- `run_matrix.py plan` on the committed `full.yaml` reproduces the counts above: 14 conditions x 2 repeats, 34 Stage-1 runs, 30 Stage-2 tasks once per-level lists exist.
 - Each analysis change gets a test that fails on today's code:
   - a secondary condition is not in the primary family;
   - the window ablation family has 6 members and the point ablation family 7;
