@@ -336,6 +336,86 @@ series; v1 = A off C off, K = A only, L = C only, v2 = both):
   - the evaluation script and its output stayed in the session scratchpad, as for the earlier
     evaluations.
 
+### CAAS v2-A alone, fresh test (ADR-084, 2026-11-08): ENTERS FREEZE
+
+Everything in this subsection is **VERIFIED** (command output on this machine). The pre-registered
+criterion was applied mechanically, and nothing was changed after the result.
+
+- **Decided first:** ADR-084, accepted with amendments (`9f7fa4c`) before any run.
+- **Series** `experiments/pifa/power/fresh48.txt` (`358672c`):
+  - 48 series from TSB-AD-U Eva-Full minus the curated Eva list, 16 each from UCR, WSD and
+    YAHOO;
+  - 0 overlap with the 60 Eva series, the curated Eva list, Tuning and caas_v2_val;
+  - 215,012 points.
+- **Config** `experiments/pifa/configs/caas_v2a_fresh.yaml`, committed as `9369f27` before any
+  run. It is identical to caas_v2_val apart from the series.
+- **Stage 1** at `9369f27`: 9 of 9 runs at 350-355 s (3,169 s wall), no errors and 0 restores.
+  - **Observations == sends:** 215,012 delivered on every run without a duplicate fault, and
+    225,763 under dup5 (215,012 plus the 10,751 injected copies).
+  - **Windows fired:** reference 21,481; stall10 19,972; stall10-120s 19,663. The pipeline's
+    own `windows_incomplete` was 0 for both.
+  - The Docker stack was stopped afterwards, volumes kept.
+- **Scoring** on CPU fp32: 34.5 min wall, 54 of 54 run-task pairs, 0 series skipped.
+  **Calibration:** 96 thresholds, all `train_span`.
+- **Evaluation:** `experiments/pifa/caas_v2/caas_v2_eval.py --matrix caas_v2a_fresh --v2 K`,
+  output committed as `experiments/pifa/caas_v2/caas_v2a_fresh_eval.out`.
+  - **Cross-check:** `analyze.py --grid caas-v2 --floor fresh48-clean-eo` gives the same E in
+    all 64 cells (2 detectors x 8 conditions x 4 cells).
+
+**Criterion** (ADR-079's, verbatim with ADR-084's substitutions), per window detector, v1 =
+`caas-PAS`, v2 = `caas-PASK` (A on, C off):
+
+| part | zscore | chronos-bolt-tiny |
+|---|---|---|
+| (1) clean reference: additional interior windows flagged incomplete | 0 (edges 0): **pass** | 0 (edges 0): **pass** |
+| (2) stall runs: short interior windows flagged by v2 (>= 80 %) | 3,177 / 3,305 = 96.1 %: **pass** | 3,177 / 3,305 = 96.1 %: **pass** |
+| (3) anomalies pipeline-missed under v2 and not v1 (must be 0) | 0 (v2 recovered 7 that v1 missed): **pass** | 0 (v2 recovered 4): **pass** |
+| (4) E(v2) <= E(v1) on every condition | no condition worse: **pass** | no condition worse: **pass** |
+| (4) E(v2) < E(v1) summed over the stall runs | 56 vs 119: **pass** | 56 vs 128: **pass** |
+
+**Verdict: ENTERS FREEZE.** Under ADR-084, the next steps are:
+- one commit that turns `expected_from_cadence` on by default before the freeze (C stays off);
+- the ADR-083 amendment for the window ablation (C = 5) and its three scoring directories.
+
+Neither is done here; both wait for the architect.
+
+**E per condition and cell** (E = pipeline false alarms + misses, METRICS.md section 4, over 48
+series; v1 = A off C off, K = A only (the judged v2), L = C only, KL = A and C):
+
+| condition | zscore v1 / K / L / KL | chronos-bolt-tiny v1 / K / L / KL |
+|---|---|---|
+| clean (floor) | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+| dup5 | 5 / 5 / 5 / 5 | 0 / 0 / 0 / 0 |
+| late10 | 43 / 43 / 51 / 51 | 10 / 10 / 11 / 11 |
+| stall5 | 21 / 5 / 45 / 23 | 24 / 7 / 37 / 9 |
+| stall10 (60 s) | 31 / 14 / 70 / 39 | 52 / 16 / 73 / 21 |
+| stall10-15s | 3 / 1 / 12 / 0 | 0 / 0 / 0 / 0 |
+| stall10-30s | 17 / 2 / 45 / 1 | 1 / 0 / 1 / 0 |
+| stall10-120s | 47 / 34 / 59 / 46 | 51 / 33 / 66 / 46 |
+
+**Facts outside the rule (reported, not judged):**
+- **Where A's gain lies.** A leaves `dup5` and `late10` unchanged for both detectors, and lowers
+  E on every stall run, mostly false alarms. zscore stall10 falls 31 -> 14, chronos-bolt-tiny
+  stall10 52 -> 16.
+- **The 120 s stalls,** A's one weak condition on Tuning (zscore 7 -> 9), improved here: zscore
+  47 -> 34, chronos-bolt-tiny 51 -> 33.
+- **C raised E again** (cell L) on every non-flat condition, and KL sits between K and L. This
+  repeats ADR-079's finding, so C stays off and stays a negative result.
+- **v1 flagged 997 of the 3,305 short interior windows (30.2 %);** the criterion's parenthetical
+  says 0 %. The rate is 0 at 15 and 30 s stalls and about 41-49 % at 60 and 120 s, as on Tuning.
+  Part (2) judges v2 only.
+- **Scope of this result:**
+  - Three families (UCR, WSD, YAHOO, 16 each). The near-duplicates ADR-084 names make the 48
+    fewer independent series than their count.
+  - A has no tuned parameters, so the test decided only whether it is on or off.
+  - It says nothing yet about Eva; that is the full matrix's job, once, at the frozen commit.
+- **One command-line slip, no effect on the numbers:** the evaluation's output was first written
+  to the Git Bash root by a mis-scoped shell `&`. It was moved into the scratchpad and the stray
+  file deleted.
+- **Where things are:** runs `experiments/pifa/runs/caas_v2a_fresh/`, scores
+  `experiments/pifa/scores/caas_v2a_fresh/`; the cross-check's tables are in the session
+  scratchpad.
+
 ### Open, not started
 
 The equivalence check (B-12); `full.yaml` and `multisensor.yaml` (neither exists); ADR-079

@@ -1,0 +1,47 @@
+matrix caas_v2a_fresh; v2 = cell K (caas-PASK)
+
+===== zscore =====
+(1) reference: additional interior windows flagged incomplete under A: 0 (v1 already flags 0); series-edge windows additionally flagged: 0
+    stall5        short interior windows  667  flagged v2  643  v1  275
+    stall10       short interior windows 1170  flagged v2 1108  v1  490
+    stall10-15s   short interior windows  351  flagged v2  336  v1    0
+    stall10-30s   short interior windows  648  flagged v2  626  v1    0
+    stall10-120s  short interior windows  469  flagged v2  464  v1  232
+(2) stall runs: 3177/3305 = 96.1% short interior windows flagged by v2 (v1: 997/3305)
+    condition            v1          K          L         KL   (E; FA/M)
+    clean           0 (0/0)    0 (0/0)    0 (0/0)    0 (0/0)
+    dup5            5 (0/5)    5 (0/5)    5 (0/5)    5 (0/5)
+    late10         43 (42/1)   43 (42/1)   51 (51/0)   51 (51/0)
+    stall10        31 (26/5)   14 (10/4)   70 (65/5)   39 (36/3)
+    stall10-120s   47 (42/5)   34 (30/4)   59 (54/5)   46 (42/4)
+    stall10-15s     3 (2/1)    1 (0/1)   12 (12/0)    0 (0/0)
+    stall10-30s    17 (14/3)    2 (1/1)   45 (45/0)    1 (1/0)
+    stall5         21 (18/3)    5 (5/0)   45 (42/3)   23 (23/0)
+(3) anomalies pipeline-missed under v2 and not v1, over the validation runs: 0 (missed under v1 and recovered by v2: 7)
+(4) conditions with E(v2) > E(v1): none; stall-run sum E(v2) 56 < E(v1) 119: True
+    floor clean (reported): E v1 0, v2 0
+parts: {'(1)': True, '(2)': True, '(3)': True, '(4)': True}
+
+===== chronos-bolt-tiny =====
+(1) reference: additional interior windows flagged incomplete under A: 0 (v1 already flags 0); series-edge windows additionally flagged: 0
+    stall5        short interior windows  667  flagged v2  643  v1  275
+    stall10       short interior windows 1170  flagged v2 1108  v1  490
+    stall10-15s   short interior windows  351  flagged v2  336  v1    0
+    stall10-30s   short interior windows  648  flagged v2  626  v1    0
+    stall10-120s  short interior windows  469  flagged v2  464  v1  232
+(2) stall runs: 3177/3305 = 96.1% short interior windows flagged by v2 (v1: 997/3305)
+    condition            v1          K          L         KL   (E; FA/M)
+    clean           0 (0/0)    0 (0/0)    0 (0/0)    0 (0/0)
+    dup5            0 (0/0)    0 (0/0)    0 (0/0)    0 (0/0)
+    late10         10 (9/1)   10 (9/1)   11 (11/0)   11 (11/0)
+    stall10        52 (51/1)   16 (16/0)   73 (73/0)   21 (21/0)
+    stall10-120s   51 (44/7)   33 (29/4)   66 (59/7)   46 (42/4)
+    stall10-15s     0 (0/0)    0 (0/0)    0 (0/0)    0 (0/0)
+    stall10-30s     1 (1/0)    0 (0/0)    1 (1/0)    0 (0/0)
+    stall5         24 (24/0)    7 (7/0)   37 (37/0)    9 (9/0)
+(3) anomalies pipeline-missed under v2 and not v1, over the validation runs: 0 (missed under v1 and recovered by v2: 4)
+(4) conditions with E(v2) > E(v1): none; stall-run sum E(v2) 56 < E(v1) 128: True
+    floor clean (reported): E v1 0, v2 0
+parts: {'(1)': True, '(2)': True, '(3)': True, '(4)': True}
+
+VERDICT: ENTERS FREEZE
