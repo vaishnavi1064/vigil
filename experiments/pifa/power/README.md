@@ -7,6 +7,7 @@ The numbers behind ADR-080 (`docs/DECISIONS.md`): how many Eva series the full m
 | `power.py` | `power.out` | ~4 min | RQ1 power for N in {20, 30, 40, 60, 80} and C in {5, 10, 20}, 10,000 sims per cell; the derived binomial check; the smallest N per effect; the minimum detectable prevalence |
 | `repeats_rq4.py` | `repeats_rq4.out` | ~2 min | repeat spread against between-series spread (the case for R = 2); supplementary RQ4 power for point-level CAAS, 2,000 sims per cell |
 | `eva_pool.py` | `eva_pool.out` | ~1 min | how many TSB-AD-U series per split pass the pilot's selection rule, by family (Tuning 24, Eva 159, Eva-Full 332) |
+| `pick_eva60.py` | `pick_eva60.out`, `eva60.txt` | ~1 min | the full matrix's 60 Eva series by ADR-080's rule: one per family, the rest by largest remainder, drawn within each family with `random.Random("vigil-pifa-eva60:20261011:<family>")` |
 
 ## Run
 
@@ -16,6 +17,7 @@ From the repository root, with the project venv:
 python experiments/pifa/power/power.py [--reanalyse] > power.out
 python experiments/pifa/power/repeats_rq4.py > repeats_rq4.out   # after power.py
 python experiments/pifa/power/eva_pool.py > eva_pool.out
+python experiments/pifa/power/pick_eva60.py > pick_eva60.out    # also writes eva60.txt
 ```
 
 ## Inputs
