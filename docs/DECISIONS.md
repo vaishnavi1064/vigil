@@ -1133,7 +1133,7 @@ No observed excess is negative. **Zero in every series** (power 0 by constructio
 
 - **CAAS ablation:** decided from two CAAS scoring directories per detector, because protect is the one scoring-level switch. They cover the 2^3 window grid and the 2^3 point grid, which includes P2.
 - **Scoring directories per detector:** 10 for zscore and chronos-bolt-tiny, 8 for zscore-point.
-- **Parameters** are the pilot's values or the code defaults, with nothing tuned on Eva. CAAS uses the setting frozen by the Tuning sweep (section 4).
+- **Parameters** are the pilot's values or the code defaults, with nothing tuned on Eva. CAAS uses the setting frozen by the Tuning sweep (section 5, item 7).
 
 **3. Holm families and their C.** Every family is at or under ADR-080's C <= 10 once the three analysis changes below are made.
 
