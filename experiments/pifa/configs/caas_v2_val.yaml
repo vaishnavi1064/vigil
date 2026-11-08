@@ -1,0 +1,92 @@
+# CAAS v2 validation on Tuning (ADR-079, accepted 2026-11-08). Committed before any run.
+#
+# Pre-registered criterion, verbatim from ADR-079 (fixed by the architect before any code):
+#   On the Tuning validation runs, v2 (A+C on) "enters the freeze" if ALL of:
+#   (1) clean reference: 0 additional interior windows flagged incomplete (series edges
+#       reported separately);
+#   (2) stall runs: >= 80% of short interior windows flagged incomplete at fire time (ground
+#       truth from faults.parquet, evaluation only; v1 = 0%);
+#   (3) v2 adds 0 pipeline-missed anomalies vs v1, summed over all validation runs;
+#   (4) E(v2) <= E(v1) on every condition, AND E(v2) < E(v1) summed over the stall runs
+#       (if E(v1) = 0 there: "no effect to remove", not judged; then (1)-(3) decide).
+#   False alarms in every 2x2 cell reported, not judged. Otherwise v2 is reported as a
+#   negative result, switches kept, freeze goes ahead with v1.
+# Readings confirmed by the architect (2026-11-08): "the validation runs" are stall5, stall10,
+# late10, dup5 and the sweep's 15, 30 and 120 s stall runs; "the stall runs" are stall5,
+# stall10 and those three; the criterion is applied per window detector, and v2 enters the
+# freeze only if all four parts hold for both zscore and chronos-bolt-tiny.
+# E = pipeline-induced false alarms + missed anomalies (METRICS.md section 4), summed over the
+# 24 series. v1 = caas-PAS, v2 = caas-PASKL; the 2x2 cells are decided from two scoring runs
+# (A off, A on) by `analyze --grid caas-v2`. Defaults only; nothing tuned after a result.
+#
+# Series: the 24 TSB-AD-U Tuning series that pass the pilot's selection rule (the pilot's u10
+# and bcheck2's fresh14). Floor clean-eo; stall5 and stall10 are 60 s source stalls over 5 / 10 %
+# of the sources' span; late10 and dup5 as in the B-check and bcheck2; the stall-duration sweep
+# at 10 % adds 15, 30 and 120 s stalls (60 s is stall10). Exactly-once, `drop`, 20x, R = 1.
+name: caas_v2_val
+seed: 20261011
+repeats: 1
+data:
+  tun24:
+    dataset: tsb-ad-u
+    split: tuning
+    series:
+      - 003_NAB_id_3_WebService_tr_1362_1st_1462
+      - 004_NAB_id_4_Facility_tr_1007_1st_1437
+      - 007_NAB_id_7_Traffic_tr_624_1st_2087
+      - 012_NAB_id_12_Synthetic_tr_1007_1st_2787
+      - 021_NAB_id_21_WebService_tr_500_1st_565
+      - 038_WSD_id_10_WebService_tr_4042_1st_4142
+      - 045_WSD_id_17_WebService_tr_2566_1st_2666
+      - 070_WSD_id_42_WebService_tr_2102_1st_2202
+      - 142_MSL_id_3_Sensor_tr_1525_1st_4575
+      - 146_MSL_id_7_Sensor_tr_554_1st_1172
+      - 235_SED_id_2_Medical_tr_2499_1st_3840
+      - 270_IOPS_id_11_WebService_tr_5638_1st_5738
+      - 300_TODS_id_14_Synthetic_tr_1250_1st_2555
+      - 305_UCR_id_3_Medical_tr_3000_1st_5948
+      - 347_UCR_id_45_Sensor_tr_2851_1st_5365
+      - 386_UCR_id_84_Environment_tr_2046_1st_5703
+      - 535_SMAP_id_5_Sensor_tr_1113_1st_1890
+      - 543_SMAP_id_13_Sensor_tr_2020_1st_4550
+      - 560_YAHOO_id_10_Synthetic_tr_500_1st_893
+      - 573_YAHOO_id_23_Synthetic_tr_500_1st_623
+      - 583_YAHOO_id_33_WebService_tr_500_1st_1616
+      - 643_YAHOO_id_93_WebService_tr_500_1st_1038
+      - 852_OPPORTUNITY_id_11_HumanActivity_tr_500_1st_566
+      - 864_OPPORTUNITY_id_23_HumanActivity_tr_895_1st_995
+    max_points: 6000
+    interval_ms: 1000
+faults:
+  clean: []
+  stall:
+    template: {type: stall, duration_ms: 60000, scope: source}
+    rates: [0.05, 0.10]
+  late:
+    template: {type: late, delay: {kind: exponential, scale_ms: 9000, min_ms: 6000}}
+    rates: [0.10]
+  dup:
+    template: {type: duplicate, gap: {kind: uniform, min_ms: 0, max_ms: 20000}}
+    rates: [0.05]
+  stall10-15s:
+    - {type: stall, duration_ms: 15000, scope: source, rate: 0.10}
+  stall10-30s:
+    - {type: stall, duration_ms: 30000, scope: source, rate: 0.10}
+  stall10-120s:
+    - {type: stall, duration_ms: 120000, scope: source, rate: 0.10}
+pipeline:
+  late_policy: drop
+  speedup: 20
+grid:
+  - {data: [tun24], faults: [clean, stall, late, dup, stall10-15s, stall10-30s, stall10-120s], delivery_mode: [exactly_once]}
+score:
+  detectors: [zscore, chronos-bolt-tiny]
+  # `none` for the thresholds (calibrate.py reads it); CAAS with A off and with A on.
+  mitigations:
+    - none
+    - caas
+    - {name: caas, params: {expected_from_cadence: true}}
+  shards: 1
+analyze:
+  grid: caas-v2
+  floor: tun24-clean-eo
