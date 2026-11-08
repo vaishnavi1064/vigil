@@ -146,13 +146,22 @@ class _ReaderWindows:
     reading that arrives within the lateness. With both zero this is the job's `drop`.
     """
 
-    def __init__(self, *, delay_ms: int = 0, lateness_ms: int = 0) -> None:
+    def __init__(
+        self,
+        *,
+        delay_ms: int = 0,
+        lateness_ms: int = 0,
+        cadence: tuple[int, float] | None = None,
+    ) -> None:
         self.delay_ms = delay_ms
         self.lateness_ms = lateness_ms
+        # Only CAAS v2 asks for the cadence completeness (ADR-079); every baseline's rows
+        # stay exactly as they were.
+        self.cadence = cadence
         self._open: dict[str, OrderedDict[int, list[tuple[int, float]]]] = {}
         self._fired: dict[tuple[str, int], int] = {}  # (channel, start) -> revisions so far
         self._watermark = LONG_MIN
-        self.tracker = PipelineStateTracker()
+        self.tracker = PipelineStateTracker(cadence=cadence)
         # Windows whose last chance to change has passed, with the reading whose arrival
         # retired them: the moment a confirm/retract decision can no longer wait.
         self.expired: list[dict] = []
@@ -235,7 +244,7 @@ class _ReaderWindows:
             arrival_index=row["arrival_index"],
         )
         signals = self.tracker.on_window(w)
-        return {
+        out = {
             "series_id": row["series_id"],
             "channel": channel,
             "start_ms": start,
@@ -258,6 +267,9 @@ class _ReaderWindows:
             "watermark_lag_ms": signals.watermark_lag_ms,
             "recovery_in_progress": signals.recovery_in_progress,
         }
+        if self.cadence is not None:
+            out["completeness_cadence"] = signals.completeness_cadence
+        return out
 
 
 def _observation(row: dict) -> Observation:

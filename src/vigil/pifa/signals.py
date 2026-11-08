@@ -27,7 +27,14 @@ Per fired window, at its arrival:
   * `duplicate_suspects` -- members repeating an event time already in the window, plus
     re-delivered identities seen in the span;
   * `late_in_span` -- readings in the span the operator flagged as behind the watermark;
-  * the reading-level `watermark_lag_ms` and `recovery_in_progress` at the window's arrival.
+  * the reading-level `watermark_lag_ms` and `recovery_in_progress` at the window's arrival;
+  * `completeness_cadence`, only when the tracker is given a cadence setting (CAAS v2's A,
+    ADR-079): observed / max(expected, the span's length over the channel's cadence). The
+    cadence is the median spacing of the last K distinct readings delivered on the channel,
+    trusted only once K have arrived and while the spacing's coefficient of variation is at
+    most the given bound; until then this is `completeness` itself. A stalled source sends
+    nothing, so reconciliation sees nothing missing in a window the stall cut short; its
+    cadence still says how many readings the span should hold.
 
 The interpolation assumes event time rises with the sequence on a channel, which holds for
 every replayed source here (each is produced in event-time order and sequenced at the edge).
@@ -37,6 +44,8 @@ from __future__ import annotations
 
 import bisect
 import math
+import statistics
+from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -73,6 +82,7 @@ class WindowSignals:
     late_in_span: int
     watermark_lag_ms: float
     recovery_in_progress: bool
+    completeness_cadence: float | None = None
 
 
 @dataclass
@@ -83,12 +93,15 @@ class _Channel:
     identities: set[tuple[int, int]] = field(default_factory=set)
     late_ts: list[int] = field(default_factory=list)  # sorted
     redelivered_ts: list[int] = field(default_factory=list)  # sorted
+    recent_ts: deque[int] | None = None  # the last K distinct event times delivered
 
 
 class PipelineStateTracker:
     """Consumes the delivered streams in arrival order and emits signals as it goes."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, cadence: tuple[int, float] | None = None) -> None:
+        # (K, max coefficient of variation) for `completeness_cadence`; None leaves it out.
+        self._cadence = cadence
         self._channels: dict[str, _Channel] = {}
         self._frontier: int | None = None
         self._watermark: int | None = None
@@ -139,6 +152,10 @@ class PipelineStateTracker:
             if i == len(ch.seqs) or ch.seqs[i] != o.seq:
                 ch.seqs.insert(i, o.seq)
                 ch.tss.insert(i, o.event_ts_ms)
+            if self._cadence is not None:
+                if ch.recent_ts is None:
+                    ch.recent_ts = deque(maxlen=self._cadence[0])
+                ch.recent_ts.append(o.event_ts_ms)
         else:
             bisect.insort(ch.redelivered_ts, o.event_ts_ms)
         if o.behind_watermark and not duplicate:
@@ -182,6 +199,22 @@ class PipelineStateTracker:
                     missing += 1
         return seen + missing
 
+    def cadence_ms(self, channel: str) -> float | None:
+        """The channel's reading interval from its last K distinct readings, or None while it
+        has fewer than K or their spacing varies more than the bound allows."""
+        ch = self._channels.get(channel)
+        if self._cadence is None or ch is None or ch.recent_ts is None:
+            return None
+        k, max_cv = self._cadence
+        if len(ch.recent_ts) < k:
+            return None
+        ts = sorted(ch.recent_ts)
+        spacing = [b - a for a, b in zip(ts, ts[1:], strict=False)]
+        mean = statistics.fmean(spacing)
+        if mean <= 0 or statistics.pstdev(spacing) / mean > max_cv:
+            return None
+        return float(statistics.median(spacing))
+
     def on_window(self, w: FiredWindow) -> WindowSignals:
         self._note_progress(w.attempt, w.watermark_ms)
         observed = len(set(w.ts))
@@ -191,6 +224,14 @@ class PipelineStateTracker:
         redelivered = bisect.bisect_left(ch.redelivered_ts, w.end_ms) - bisect.bisect_left(
             ch.redelivered_ts, w.start_ms
         )
+        completeness = (observed / expected) if expected else math.nan
+        by_cadence = None
+        if self._cadence is not None:
+            by_cadence = completeness
+            cadence = self.cadence_ms(w.channel)
+            if cadence:
+                slots = max(expected, round((w.end_ms - w.start_ms) / cadence))
+                by_cadence = (observed / slots) if slots else math.nan
         return WindowSignals(
             arrival_index=w.arrival_index,
             channel=w.channel,
@@ -199,11 +240,12 @@ class PipelineStateTracker:
             kind=w.kind,
             expected=expected,
             observed=observed,
-            completeness=(observed / expected) if expected else math.nan,
+            completeness=completeness,
             duplicate_suspects=(len(w.ts) - observed) + redelivered,
             late_in_span=late,
             watermark_lag_ms=self._lag(),
             recovery_in_progress=self.recovering,
+            completeness_cadence=by_cadence,
         )
 
 

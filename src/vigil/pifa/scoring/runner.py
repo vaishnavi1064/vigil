@@ -184,6 +184,13 @@ def _window_row(r: dict, score: float | None) -> dict:
         "delivered_ms": r["delivered_ms"],
         "score": math.nan if score is None else float(score),
         **{k: r.get(k) for k in _WINDOW_SIGNALS},
+        # CAAS v2's cadence completeness (ADR-079), only on the windows that carry it, so
+        # every other score file keeps exactly the columns it had.
+        **(
+            {"completeness_cadence": r["completeness_cadence"]}
+            if "completeness_cadence" in r
+            else {}
+        ),
     }
 
 

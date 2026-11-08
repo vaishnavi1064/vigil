@@ -28,6 +28,16 @@ def ablation_grid() -> list[dict]:
     return out
 
 
+def v2_grid() -> list[dict]:
+    """CAAS v2's Tuning validation (ADR-079): {A off, on} x {C off, on} with the three v1
+    components on. Only A changes the scores (through the update gate), so the four need two
+    scoring runs; C is a decision setting."""
+    return [
+        CAASConfig(expected_from_cadence=a, late_penalty_only_incomplete=c).as_dict()
+        for a, c in itertools.product((False, True), repeat=2)
+    ]
+
+
 def point_ablation_grid() -> list[dict]:
     """The same for point-level CAAS (ADR-081): all 2^3 combinations of P1, P2 and P3. Only
     P3 changes the scores, so the eight need two scoring runs."""

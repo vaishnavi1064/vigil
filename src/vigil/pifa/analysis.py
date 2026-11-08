@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from vigil.caas.config import CAASConfig
-from vigil.caas.sweeps import ablation_grid, point_ablation_grid, sensitivity_grid
+from vigil.caas.sweeps import ablation_grid, point_ablation_grid, sensitivity_grid, v2_grid
 from vigil.pifa.alerting import baseline_units, caas_units, effective_scores, suppressed_spans
 from vigil.pifa.export import read_table
 from vigil.pifa.inputs import InputLevel
@@ -165,6 +165,9 @@ def decision_settings(
         candidates = point_ablation_grid() if points else ablation_grid()
     elif grid == "sensitivity":
         candidates = sensitivity_grid(sweep or {})
+    elif grid == "caas-v2" and not points:
+        # CAAS v2 is window-level only (ADR-079); a point run keeps its default decision.
+        candidates = v2_grid()
     else:
         candidates = [CAASConfig().as_dict()]
     switches = (
@@ -174,6 +177,8 @@ def decision_settings(
         "point_provisional",
         "point_trailing",
         "point_protect",
+        "expected_from_cadence",
+        "late_penalty_only_incomplete",
     )
     out = []
     for c in candidates:

@@ -21,6 +21,12 @@ With component 1 off every window is decided once, at its first firing, and revi
 ignored -- which, with component 2 also off, is plain threshold alerting on the reader-side
 windows: the `reader-windows` baseline.
 
+CAAS v2 (ADR-079), both off by default: with **A** the wait reads the cadence completeness
+(`completeness_cadence`), so a window a source stall cut short is provisional until it
+completes; the threshold never reads it, so A cannot raise tau. With **C** the late term of u
+applies only while the version is incomplete, so a window the backlog completed is judged
+against the base threshold.
+
 Every decision uses only the versions that had arrived by then, so the process is causal.
 """
 
@@ -59,13 +65,17 @@ def _number(row: dict, key: str, default: float = 0.0) -> float:
 
 
 def uncertainty(row: dict, config: CAASConfig) -> float:
+    # The reconciled completeness, never the cadence one: A only makes CAAS wait (ADR-079).
     completeness = _number(row, "completeness", 1.0)
     observed = max(_number(row, "observed", 1.0), 1.0)
     expected = max(_number(row, "expected", 1.0), 1.0)
+    late = config.w_late * _number(row, "late_in_span") / expected
+    if config.late_penalty_only_incomplete and is_complete(row, config):
+        late = 0.0
     return (
         config.w_missing * max(0.0, 1.0 - completeness)
         + config.w_duplicate * _number(row, "duplicate_suspects") / observed
-        + config.w_late * _number(row, "late_in_span") / expected
+        + late
     )
 
 
@@ -75,9 +85,21 @@ def effective_threshold(tau: float, row: dict, config: CAASConfig) -> float:
     return tau * (1.0 + config.kappa * uncertainty(row, config))
 
 
+def wait_completeness(row: dict, config: CAASConfig) -> float:
+    """The completeness the wait reads: the cadence one with A on, the reconciled one without."""
+    if not config.expected_from_cadence:
+        return _number(row, "completeness", 0.0)
+    if "completeness_cadence" not in row:
+        raise ValueError(
+            "CAAS v2's A reads `completeness_cadence`, and this row was scored without it; "
+            "re-score with expected_from_cadence on, or with protection off (ADR-079)"
+        )
+    return _number(row, "completeness_cadence", 0.0)
+
+
 def is_complete(row: dict, config: CAASConfig) -> bool:
     return (
-        _number(row, "completeness", 0.0) >= config.confirm_completeness
+        wait_completeness(row, config) >= config.confirm_completeness
         and _number(row, "duplicate_suspects") == 0
     )
 

@@ -1,5 +1,5 @@
-"""CAAS settings: three switches for windows (ADR-070), three for points (ADR-081), and the
-parameters each one reads.
+"""CAAS settings: three switches for windows (ADR-070) and two more for CAAS v2 (ADR-079),
+three for points (ADR-081), and the parameters each one reads.
 
 Every default is set before any run and tuned, if at all, only on the benchmark's Tuning
 split (ADR-071); the sensitivity configuration sweeps them there.
@@ -8,6 +8,11 @@ split (ADR-071); the sensitivity configuration sweeps them there.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, fields
+
+# ADR-079's cadence estimate: the point z-score's own warm-up of distinct readings, and the
+# largest spacing coefficient of variation at which a cadence is trusted.
+CADENCE_K = 120
+CADENCE_MAX_CV = 0.1
 
 
 @dataclass(frozen=True)
@@ -31,6 +36,18 @@ class CAASConfig:
     w_missing: float = 1.0
     w_duplicate: float = 1.0
     w_late: float = 0.5
+    # CAAS v2 (ADR-079), window-level only, both off by default so v1 results reproduce.
+    # (A) completeness from the channel's own cadence, for the wait (`is_complete`) and the
+    # update gate only. It never enters the threshold: `w_missing` keeps reading the reconciled
+    # completeness, because a completeness that raised tau after stalls is how P2 cost a true
+    # anomaly (ADR-081).
+    expected_from_cadence: bool = False
+    # The cadence is the median spacing of the last `cadence_k` distinct readings delivered,
+    # trusted only while that spacing's coefficient of variation is at most `cadence_max_cv`.
+    cadence_k: int = CADENCE_K
+    cadence_max_cv: float = CADENCE_MAX_CV
+    # (C) the late term of the threshold only while the version is incomplete.
+    late_penalty_only_incomplete: bool = False
     # Point-level CAAS (ADR-081), the path a RAW detector takes. These never enter the window
     # path, and the window settings above never enter this one except `horizon_ms`, `kappa`
     # and `w_missing`, which mean the same thing in both.
@@ -61,8 +78,30 @@ class CAASConfig:
     # configurations differing only there share one scoring run.
     SCORING_SETTINGS = ("protect", "protect_completeness", "horizon_ms")
 
+    @property
+    def carries_cadence(self) -> bool:
+        """Whether scored rows carry the cadence completeness beside the reconciled one: when A
+        reads it, and whenever protection is off, because that one scoring run then serves A on
+        and A off alike (the gate it would change is not applied)."""
+        return self.expected_from_cadence or not self.protect
+
     def scoring_params(self) -> dict:
-        return {k: getattr(self, k) for k in self.SCORING_SETTINGS}
+        params = {k: getattr(self, k) for k in self.SCORING_SETTINGS}
+        # A changes what is scored only through the update gate, so it is a scoring setting
+        # only while protection is on. Recorded only when it matters, so every v1 scoring
+        # directory keeps its name and its decisions.
+        if self.protect and self.expected_from_cadence:
+            params |= {
+                "expected_from_cadence": True,
+                "cadence_k": self.cadence_k,
+                "cadence_max_cv": self.cadence_max_cv,
+            }
+        elif self.carries_cadence and (self.cadence_k, self.cadence_max_cv) != (
+            CADENCE_K,
+            CADENCE_MAX_CV,
+        ):
+            params |= {"cadence_k": self.cadence_k, "cadence_max_cv": self.cadence_max_cv}
+        return params
 
     # The same split for the point path: P1 and P2 are decisions over scored versions.
     POINT_SCORING_SETTINGS = (
@@ -77,8 +116,18 @@ class CAASConfig:
 
     @property
     def label(self) -> str:
+        # v2's switches have their own letters, K (cadence, A) and L (late penalty, C), so a v1
+        # and a v2 setting never share a label.
         on = [
-            n for n, v in (("P", self.provisional), ("A", self.adaptive), ("S", self.protect)) if v
+            n
+            for n, v in (
+                ("P", self.provisional),
+                ("A", self.adaptive),
+                ("S", self.protect),
+                ("K", self.expected_from_cadence),
+                ("L", self.late_penalty_only_incomplete),
+            )
+            if v
         ]
         return "caas-" + ("".join(on) if on else "none")
 

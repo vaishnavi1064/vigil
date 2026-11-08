@@ -5,7 +5,8 @@
         --grid default
 
 `--grid ablation` expands every CAAS scoring run into the eight ablation settings;
-`--grid sensitivity --sweep-config configs/sensitivity.yaml` into the sweep. Definitions are in
+`--grid sensitivity --sweep-config configs/sensitivity.yaml` into the sweep; `--grid caas-v2`
+into CAAS v2's {A} x {C} validation settings (ADR-079). Definitions are in
 METRICS.md. Thresholds must already be calibrated on each reference run (calibrate.py).
 """
 
@@ -30,7 +31,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--runs", type=Path, default=HERE / "runs")
     p.add_argument("--scores", type=Path, default=HERE / "scores")
     p.add_argument("--out", type=Path, default=HERE / "results" / "analysis")
-    p.add_argument("--grid", choices=("default", "ablation", "sensitivity"), default="default")
+    p.add_argument(
+        "--grid", choices=("default", "ablation", "sensitivity", "caas-v2"), default="default"
+    )
     p.add_argument("--sweep-config", type=Path, default=HERE / "configs" / "sensitivity.yaml")
     p.add_argument("--tolerance-ms", type=int, default=30_000)
     p.add_argument("--floor", help="a faultless condition to test every other one against")
