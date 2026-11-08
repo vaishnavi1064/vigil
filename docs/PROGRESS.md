@@ -245,8 +245,8 @@ unaffected.
 
 **DONE.** ADR-080 accepted with the throughput gate and "Eva once" (`6bb7da7`); `paired()`
 includes point-level CAAS (`9944743`); power scripts in `experiments/pifa/power/` (`1e5923c`,
-re-run byte-identical); ADR action items ticked (`609f17c`). Next: the MATRIX v2 ADR
-(section 5 (c)).
+re-run byte-identical); ADR action items ticked (`609f17c`). MATRIX v2 followed as ADR-083,
+accepted (`34d4830`); the next step is in section 5.
 
 ### Open, not started
 
@@ -454,6 +454,11 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
+| 2026-11-08 | `34d4830` | **ADR-083 accepted (amended 2026-11-08)**, before any Eva data. Accepted as drafted: delivery modes, RAW cut, families, cost section. Changed: **option A**, so CAAS v2 A + C (ADR-079) is built before the freeze; the window CAAS ablation is all-on against each single component off (P, A, S, v2-A, v2-C) plus all-off (C = 6), point ablation unchanged (C = 7); the Task 2 coefficient fix is **deferred**, v1 kept and reported as a limitation. The equivalence check (B-12) stays before the freeze; a non-blocking note asks why chronos `reader-windows` is ~15x slower per unit. |
+| 2026-11-08 | `5690306` | **Work-log rows for `ab784a1` to `cf5878b`** (2026-11-05 to 07), which had none. |
+| 2026-11-08 | `a214f73`, `deb0587` | **ADR-083 (Proposed): MATRIX v2.** 60 Eva series; 9 primary conditions against a `clean-eo` floor (dup1/5/10, late5/10, stall5/10 under exactly-once; crash-alo, clean-alo at-least-once) and a late10 block under rescore and buffer; zscore, zscore-point, chronos-bolt-tiny; mitigations by input level (three that equal `none` for a point detector cut); R = 2. Every Holm family stated and at C <= 10 once three analysis changes are built. Cost: 34 Stage-1 runs, ~3.1 h (fallback ~12.3 h); chronos 2.7-43 h CPU model time; ~5 GB disk. A build list for the code freeze. Design only: no run, no scoring. |
+| 2026-11-08 | `d1936ac` | **Throughput-gate config `gate60.yaml`, drafted and not run**: the 60 series, clean, exactly-once, `drop`, 20x; 2 pipeline runs (plan bound 0.2 h); ADR-080's pass rule in its header with where each counter is read. |
+| 2026-11-08 | `c134b2b` | **The 60 Eva series** (`experiments/pifa/power/pick_eva60.py`, `eva60.txt`): ADR-080's rule and allocation reproduced exactly, seed 20261011; deterministic; all 60 load with none excluded and none in Tuning; 280,129 readings per run, 5.3x the pilot's. |
 | 2026-11-08 | `609f17c` | **ADR action items ticked.** ADR-082 items 3-4 (`b40a197`, `cf5878b`); ADR-080 items 4 (`9944743`) and 5 (`1e5923c`). ADR-080 items 3 (MATRIX v2) and 6 (throughput gate) stay open. |
 | 2026-11-08 | `1e5923c` | **ADR-080 power scripts in the repo**, `experiments/pifa/power/` (`power.py`, `repeats_rq4.py`, `eva_pool.py`, their `.out` files, a README, and the bcheck / bcheck2 re-analyses they read, 127 KB). Re-run from a clean `--reanalyse`: `power.out`, `repeats_rq4.out` and both `per_series.csv` byte-identical to the scratchpad originals; `eva_pool.out` reproduces Tuning 24 / Eva 159 / Eva-Full 332. |
 | 2026-11-07 | `9944743`, `8649132` | **`paired()` compares each detector with the default CAAS of its own level**, so point-level CAAS (`caas-pt-PS`) gets paired rows; before, the `caas-PAS` prefix match gave RAW detectors none and could take a window-level sensitivity variant for the default. The new test fails on the old code for both reasons; suite without integration tests 964 passed (neither changed test is integration-marked). bcheck2's re-analysed `paired.csv` now has its 6 `caas-pt-PS` rows. `8649132`: the resume note for the stop that night. |
@@ -662,6 +667,7 @@ ADRs live in `docs/DECISIONS.md`. Design-phase ADR-001..008 predate this build.
 | 080 | Continue after the pilot's NO-GO: N = 60 curated Eva series, C <= 10 per Holm family, R = 2, the RQ1 / RQ4 rules, a throughput gate, Eva once | PIFA (accepted, amended) |
 | 081 | Point-level CAAS: provisional-then-settle (P1), trailing cadence completeness (P2), event-order protection (P3); `point-reorder` baseline | PIFA (accepted, amended) |
 | 082 | Point-level CAAS default is P1 + P3; P2 off after its dev failure | PIFA (accepted, amended) |
+| 083 | MATRIX v2: the full matrix on 60 Eva series, its Holm families, its cost, and the code freeze (option A: CAAS v2 first) | PIFA (accepted, amended) |
 
 ---
 
@@ -678,15 +684,27 @@ and verified (section 0 has the evidence); everything else is PLANNED, not built
    curated TSB-AD-U-Eva series, C <= 10 per Holm family, R = 2, the RQ1 / RQ4 rules, a
    throughput gate and "Eva once". Power scripts in `experiments/pifa/power/` (`1e5923c`);
    `paired()` covers point-level CAAS (`9944743`).
-3. **(c) NEXT: the MATRIX v2 ADR** -- PLANNED. Faults x rates x detectors x mitigations with
-   C <= 10 per (detector, mitigation) family (or ADR-080's calculation re-run for its C); the
-   60 Eva series listed by the stratified, seeded rule before any run. Then the throughput
-   gate's 60-series smoke, then `full.yaml`. Also in (c), PLANNED: an Apptainer spike and the
-   equivalence check (B-12).
-4. **(d) CAAS v2 A + C (ADR-079, Proposed); an ADR for the Task 2 coefficient fix; a CALM-style
-   buffer; organic backpressure** -- PLANNED.
-5. **(e) Small fixes** -- PLANNED. Make the `confluent_kafka` import lazy (Stage 2 imports it
-   through `matrix` -> `stage1` -> `pipeline_run`); log the pre-run probe's retries.
+3. **(c) MATRIX v2** -- **DONE (design only).** ADR-083 accepted (amended, `34d4830`): the 60
+   Eva series (`c134b2b`), 9 primary conditions plus a late-policy block, three detectors,
+   mitigations by input level, R = 2, every Holm family at C <= 10, the cost estimate, and the
+   build list for the code freeze.
+   - Option A is chosen: CAAS v2 is built first.
+   - **Not built or run:** the build list (ADR-083 section 5), the freeze, the equivalence check
+     (B-12), the throughput gate (`gate60.yaml`, `d1936ac`, drafted only), `full.yaml`, and the
+     Eva run.
+   - The Apptainer spike is PLANNED.
+4. **(d) NEXT: build-list item 1, CAAS v2 A + C (ADR-079)** -- PLANNED.
+   - First accept ADR-079, after a review of its text against point-level CAAS and ADR-083's
+     one-off ablation.
+   - Then implement A and C behind switches, with tests, and run its Tuning ablation and stall
+     sweep.
+   - The Task 2 coefficient fix is **DEFERRED** (ADR-083): the v1 coefficients are kept and the
+     mismatch is reported as a limitation.
+   - A CALM-style buffer and organic backpressure stay PLANNED; neither is on ADR-083's
+     pre-freeze list.
+5. **(e) Small fixes** -- PLANNED, both on ADR-083's pre-freeze list. Make the `confluent_kafka`
+   import lazy and pin it in `requirements-bench.txt` (Stage 2 imports it through `matrix` ->
+   `stage1` -> `pipeline_run`); log the pre-run probe's retries.
 6. **(f) Target: PVLDB Vol. 20, EA&B** -- PLANNED. Abstract Feb 25, paper Mar 1, 2027 (dates as
    given by the architect; not checked here).
 
