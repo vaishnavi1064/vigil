@@ -248,6 +248,94 @@ includes point-level CAAS (`9944743`); power scripts in `experiments/pifa/power/
 re-run byte-identical); ADR action items ticked (`609f17c`). MATRIX v2 followed as ADR-083,
 accepted (`34d4830`); the next step is in section 5.
 
+### CAAS v2 Tuning validation (ADR-079, 2026-11-08): NEGATIVE RESULT
+
+Everything in this subsection is **VERIFIED** (command output on this machine). Tuning only, the
+pre-registered criterion applied mechanically, nothing changed after the result.
+
+- **Built** (`cacb564`, ADR-079 item 3): A (`expected_from_cadence`) and C
+  (`late_penalty_only_incomplete`), both off by default; K = 120, `cadence_max_cv` = 0.1; labels
+  K and L.
+  - **A never moves the threshold:** `uncertainty()` reads the reconciled completeness, and a
+    test checks that A on and A off give the same threshold for the same row.
+  - **Tests:** 11 new tests, each failing on the code before the commit.
+  - **v1 reproduced:** a golden file written by the pre-change code shows the defaults
+    reproduce its rows, alerts and directory name (`caas-4172e3b1`) exactly. Re-scoring three
+    pilot runs' zscore `caas-PAS` with the new code matches the stored files: 30 files, 32,430
+    rows.
+  - **Suite:** with the Docker stack up, 1,057 passed.
+- **Config** `experiments/pifa/configs/caas_v2_val.yaml`, committed as `45525bc` before any run:
+  - the 24 Tuning series that pass the pilot's rule;
+  - floor `clean-eo`; `stall5`, `stall10` (60 s), `late10`, `dup5`, and the stall sweep at
+    10 % (15, 30, 120 s);
+  - exactly-once, `drop`, 20x, R = 1;
+  - zscore and chronos-bolt-tiny under `none` and CAAS with A off and on, decided as the
+    {A} x {C} cells by `--grid caas-v2`.
+- **Stage 1** at `45525bc`: 9 of 9 runs at 349-351 s each (3,149 s wall), 0 restores;
+  108,056 readings delivered per run (113,459 under dup5).
+  - **Windows fired:** reference 10,798; stall10 10,041; stall10-120s 9,877.
+  - **The pipeline's own `windows_incomplete`:** 0 under stall10 and stall10-120s. The stall
+    blind spot again.
+  - `git_dirty: true` comes from the untracked pilot PNGs.
+- **Scoring:** on this laptop, CPU fp32. The venv's torch is a CPU-only build
+  (`2.14.0+cpu`), so the GPU was not usable.
+  - 18.4 min wall for 6 tasks x 9 runs, 0 series skipped.
+  - chronos-bolt-tiny averaged 1.8-2.3 ms per unit.
+  - **Calibration:** 48 thresholds, all `train_span`.
+
+**Criterion** (ADR-079, verbatim there), per window detector, v1 = `caas-PAS`, v2 = `caas-PASKL`:
+
+| part | zscore | chronos-bolt-tiny |
+|---|---|---|
+| (1) clean reference: additional interior windows flagged incomplete | 0 (edges 0): **pass** | 0 (edges 0): **pass** |
+| (2) stall runs: short interior windows flagged by v2 (>= 80 %) | 1,578 / 1,612 = 97.9 %: **pass** | 1,578 / 1,612 = 97.9 %: **pass** |
+| (3) anomalies pipeline-missed under v2 and not v1 (must be 0) | 0 (v2 recovered 4 that v1 missed): **pass** | 0 (v2 recovered 5): **pass** |
+| (4) E(v2) <= E(v1) on every condition | worse on stall10 (11 -> 16), late10 (9 -> 11), stall10-120s (7 -> 14): **fail** | worse on stall10-120s (14 -> 19): **fail** |
+| (4) E(v2) < E(v1) summed over the stall runs | 37 vs 29: **fail** | 26 vs 32: pass |
+
+**Verdict: NEGATIVE RESULT.** Part (4) fails for both detectors. Under ADR-079, v2 is reported
+as a negative result, its switches stay (both off), and the freeze goes ahead with v1. ADR-079's
+item 7 (turning the defaults on) does not happen.
+
+**E per condition and cell** (E = pipeline false alarms + misses, METRICS.md section 4, over 24
+series; v1 = A off C off, K = A only, L = C only, v2 = both):
+
+| condition | zscore v1 / K / L / v2 | chronos-bolt-tiny v1 / K / L / v2 |
+|---|---|---|
+| clean (floor) | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+| dup5 | 4 / 4 / 4 / 4 | 2 / 2 / 2 / 2 |
+| late10 | 9 / 9 / 11 / 11 | 3 / 3 / 3 / 3 |
+| stall5 | 7 / 3 / 13 / 7 | 7 / 4 / 9 / 5 |
+| stall10 (60 s) | 11 / 6 / 22 / 16 | 8 / 3 / 13 / 2 |
+| stall10-15s | 0 / 0 / 2 / 0 | 1 / 1 / 0 / 0 |
+| stall10-30s | 4 / 1 / 11 / 0 | 2 / 1 / 3 / 0 |
+| stall10-120s | 7 / 9 / 11 / 14 | 14 / 12 / 18 / 19 |
+
+**Facts outside the rule (reported, not judged; nothing is chosen from them):**
+- **C drives the failure.** C alone (L) raises E against v1 on most stall runs and on zscore
+  late10: zscore stall10 11 -> 22, late10 9 -> 11; chronos stall10 8 -> 13. Nearly all of the
+  increase is false alarms.
+- **A alone (K) is lower than or equal to v1 on every condition** except zscore stall10-120s
+  (7 -> 9). Summed over the stall runs: zscore 29 -> 19, chronos 32 -> 21.
+  - The criterion pre-registered v2 = A + C, so A alone was not judged.
+  - Testing it would need a new pre-registered test, which is the architect's decision.
+- **The criterion's premise "v1 = 0 %" did not hold.** v1's reconciled count already flagged
+  493 of the 1,612 short interior windows (30.6 %):
+  - 0 at 15 s and 30 s stalls;
+  - 149 / 341 at stall5, 249 / 603 at stall10 and 95 / 195 at 120 s, where a later sequence
+    number had arrived before the window fired.
+
+  This does not change part (2), which judges v2 only.
+- **The 120 s stalls** are the one condition where both detectors are worse under v2. Stalls
+  of 120 s are four times the 30 s horizon, the case ADR-079 named under "Horizon".
+- **Cross-check:** `analyze.py --grid caas-v2 --floor tun24-clean-eo` (repo code, output in the
+  session scratchpad) gives the same E in all 64 cells (2 detectors x 8 conditions x 4 cells) as
+  the evaluation script.
+- **Where things are:**
+  - runs `experiments/pifa/runs/caas_v2_val/`, scores `experiments/pifa/scores/caas_v2_val/`;
+  - the evaluation script and its output stayed in the session scratchpad, as for the earlier
+    evaluations.
+
 ### Open, not started
 
 The equivalence check (B-12); `full.yaml` and `multisensor.yaml` (neither exists); ADR-079
