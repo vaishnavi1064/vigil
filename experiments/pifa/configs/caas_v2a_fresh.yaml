@@ -1,0 +1,119 @@
+# CAAS v2-A alone: the fresh test (ADR-084, accepted 2026-11-08). Committed before any run.
+#
+# Pre-registered criterion, ADR-079's verbatim with only the bracketed substitutions (ADR-084):
+#   On the [fresh] validation runs, v2 ([A on, C off: caas-PASK]) "enters the freeze" if ALL of:
+#   (1) clean reference: 0 additional interior windows flagged incomplete (series edges
+#       reported separately);
+#   (2) stall runs: >= 80% of short interior windows flagged incomplete at fire time (ground
+#       truth from faults.parquet, evaluation only; v1 = 0%);
+#   (3) v2 adds 0 pipeline-missed anomalies vs v1, summed over all validation runs;
+#   (4) E(v2) <= E(v1) on every condition, AND E(v2) < E(v1) summed over the stall runs
+#       (if E(v1) = 0 there: "no effect to remove", not judged; then (1)-(3) decide).
+#   False alarms in every 2x2 cell reported, not judged. Otherwise v2 is reported as a
+#   negative result, switches kept, freeze goes ahead with v1.
+# ADR-079's three confirmed readings carry over: "the validation runs" are stall5, stall10,
+# late10, dup5 and the sweep's 15, 30 and 120 s stall runs; "the stall runs" are stall5,
+# stall10 and those three; the criterion is applied per window detector, and v2 enters the
+# freeze only if all four parts hold for both zscore and chronos-bolt-tiny.
+# E = pipeline-induced false alarms + missed anomalies (METRICS.md section 4), summed over the
+# 48 series. v1 = caas-PAS, v2 = caas-PASK; judged by
+#   experiments/pifa/caas_v2/caas_v2_eval.py --matrix caas_v2a_fresh --v2 K
+# and cross-checked by `analyze --grid caas-v2`. Defaults only; nothing tuned after a result.
+#
+# Series: experiments/pifa/power/fresh48.txt (pick_fresh48.py, 358672c): 48 series from
+# TSB-AD-U Eva-Full minus the curated Eva list, 16 each from UCR, WSD and YAHOO; 0 overlap with
+# the 60 Eva series, the curated Eva list, Tuning and caas_v2_val. Everything else exactly as
+# caas_v2_val (45525bc): floor clean-eo; stall5 and stall10 (60 s source stalls over 5 / 10 % of
+# the sources' span); late10; dup5; the stall sweep at 10 % with 15, 30 and 120 s stalls;
+# exactly-once, `drop`, 20x, R = 1.
+name: caas_v2a_fresh
+seed: 20261011
+repeats: 1
+data:
+  fresh48:
+    dataset: tsb-ad-u
+    split: eval-full
+    series:
+      - 031_WSD_id_3_WebService_tr_826_1st_926
+      - 042_WSD_id_14_WebService_tr_3015_1st_3115
+      - 051_WSD_id_23_WebService_tr_3919_1st_5154
+      - 062_WSD_id_34_WebService_tr_3371_1st_3471
+      - 065_WSD_id_37_WebService_tr_3451_1st_3551
+      - 066_WSD_id_38_WebService_tr_3320_1st_3420
+      - 078_WSD_id_50_WebService_tr_2449_1st_2549
+      - 080_WSD_id_52_WebService_tr_1538_1st_1638
+      - 090_WSD_id_62_WebService_tr_2281_1st_2381
+      - 096_WSD_id_68_WebService_tr_1341_1st_1441
+      - 098_WSD_id_70_WebService_tr_3575_1st_3675
+      - 104_WSD_id_76_WebService_tr_3047_1st_3147
+      - 115_WSD_id_87_WebService_tr_2252_1st_2352
+      - 120_WSD_id_92_WebService_tr_2329_1st_2429
+      - 126_WSD_id_98_WebService_tr_657_1st_757
+      - 136_WSD_id_108_WebService_tr_3414_1st_3514
+      - 324_UCR_id_22_Medical_tr_1875_1st_5865
+      - 328_UCR_id_26_Medical_tr_1913_1st_3474
+      - 335_UCR_id_33_Medical_tr_1875_1st_4526
+      - 353_UCR_id_51_Medical_tr_1875_1st_3198
+      - 359_UCR_id_57_Medical_tr_1913_1st_3474
+      - 383_UCR_id_81_Medical_tr_1875_1st_3198
+      - 397_UCR_id_95_Medical_tr_1830_1st_4675
+      - 398_UCR_id_96_Medical_tr_1913_1st_3474
+      - 403_UCR_id_101_Medical_tr_1875_1st_4187
+      - 410_UCR_id_108_Medical_tr_1875_1st_4187
+      - 469_UCR_id_167_Medical_tr_1875_1st_4187
+      - 481_UCR_id_179_Medical_tr_1900_1st_5684
+      - 484_UCR_id_182_Medical_tr_1875_1st_5759
+      - 486_UCR_id_184_Medical_tr_1875_1st_5607
+      - 512_UCR_id_210_HumanActivity_tr_1671_1st_2764
+      - 524_UCR_id_222_Medical_tr_1875_1st_5865
+      - 563_YAHOO_id_13_Synthetic_tr_500_1st_623
+      - 587_YAHOO_id_37_Synthetic_tr_500_1st_623
+      - 597_YAHOO_id_47_Synthetic_tr_500_1st_623
+      - 611_YAHOO_id_61_Synthetic_tr_500_1st_623
+      - 616_YAHOO_id_66_Synthetic_tr_500_1st_623
+      - 620_YAHOO_id_70_Synthetic_tr_500_1st_658
+      - 626_YAHOO_id_76_WebService_tr_500_1st_883
+      - 630_YAHOO_id_80_WebService_tr_500_1st_631
+      - 650_YAHOO_id_100_Synthetic_tr_500_1st_623
+      - 656_YAHOO_id_106_Synthetic_tr_500_1st_658
+      - 663_YAHOO_id_113_Synthetic_tr_500_1st_658
+      - 673_YAHOO_id_123_Synthetic_tr_500_1st_893
+      - 674_YAHOO_id_124_WebService_tr_500_1st_514
+      - 730_YAHOO_id_180_Synthetic_tr_500_1st_623
+      - 744_YAHOO_id_194_Synthetic_tr_500_1st_658
+      - 786_YAHOO_id_236_Synthetic_tr_500_1st_623
+    max_points: 6000
+    interval_ms: 1000
+faults:
+  clean: []
+  stall:
+    template: {type: stall, duration_ms: 60000, scope: source}
+    rates: [0.05, 0.10]
+  late:
+    template: {type: late, delay: {kind: exponential, scale_ms: 9000, min_ms: 6000}}
+    rates: [0.10]
+  dup:
+    template: {type: duplicate, gap: {kind: uniform, min_ms: 0, max_ms: 20000}}
+    rates: [0.05]
+  stall10-15s:
+    - {type: stall, duration_ms: 15000, scope: source, rate: 0.10}
+  stall10-30s:
+    - {type: stall, duration_ms: 30000, scope: source, rate: 0.10}
+  stall10-120s:
+    - {type: stall, duration_ms: 120000, scope: source, rate: 0.10}
+pipeline:
+  late_policy: drop
+  speedup: 20
+grid:
+  - {data: [fresh48], faults: [clean, stall, late, dup, stall10-15s, stall10-30s, stall10-120s], delivery_mode: [exactly_once]}
+score:
+  detectors: [zscore, chronos-bolt-tiny]
+  # `none` for the thresholds (calibrate.py reads it); CAAS with A off and with A on.
+  mitigations:
+    - none
+    - caas
+    - {name: caas, params: {expected_from_cadence: true}}
+  shards: 1
+analyze:
+  grid: caas-v2
+  floor: fresh48-clean-eo
