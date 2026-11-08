@@ -1,0 +1,58 @@
+Eva-Full 822, curated Eva 350, Eva-Full minus Eva 472
+pool: 173 passing series in 3 families
+  UCR          passing  23  chosen 16
+  WSD          passing  47  chosen 16
+  YAHOO        passing 103  chosen 16
+overlap with the 60 Eva series (eva60.txt): 0
+overlap with the curated Eva list: 0
+overlap with Tuning: 0
+overlap with caas_v2_val's 24 series: 0
+48 series written to fresh48.txt:
+  031_WSD_id_3_WebService_tr_826_1st_926
+  042_WSD_id_14_WebService_tr_3015_1st_3115
+  051_WSD_id_23_WebService_tr_3919_1st_5154
+  062_WSD_id_34_WebService_tr_3371_1st_3471
+  065_WSD_id_37_WebService_tr_3451_1st_3551
+  066_WSD_id_38_WebService_tr_3320_1st_3420
+  078_WSD_id_50_WebService_tr_2449_1st_2549
+  080_WSD_id_52_WebService_tr_1538_1st_1638
+  090_WSD_id_62_WebService_tr_2281_1st_2381
+  096_WSD_id_68_WebService_tr_1341_1st_1441
+  098_WSD_id_70_WebService_tr_3575_1st_3675
+  104_WSD_id_76_WebService_tr_3047_1st_3147
+  115_WSD_id_87_WebService_tr_2252_1st_2352
+  120_WSD_id_92_WebService_tr_2329_1st_2429
+  126_WSD_id_98_WebService_tr_657_1st_757
+  136_WSD_id_108_WebService_tr_3414_1st_3514
+  324_UCR_id_22_Medical_tr_1875_1st_5865
+  328_UCR_id_26_Medical_tr_1913_1st_3474
+  335_UCR_id_33_Medical_tr_1875_1st_4526
+  353_UCR_id_51_Medical_tr_1875_1st_3198
+  359_UCR_id_57_Medical_tr_1913_1st_3474
+  383_UCR_id_81_Medical_tr_1875_1st_3198
+  397_UCR_id_95_Medical_tr_1830_1st_4675
+  398_UCR_id_96_Medical_tr_1913_1st_3474
+  403_UCR_id_101_Medical_tr_1875_1st_4187
+  410_UCR_id_108_Medical_tr_1875_1st_4187
+  469_UCR_id_167_Medical_tr_1875_1st_4187
+  481_UCR_id_179_Medical_tr_1900_1st_5684
+  484_UCR_id_182_Medical_tr_1875_1st_5759
+  486_UCR_id_184_Medical_tr_1875_1st_5607
+  512_UCR_id_210_HumanActivity_tr_1671_1st_2764
+  524_UCR_id_222_Medical_tr_1875_1st_5865
+  563_YAHOO_id_13_Synthetic_tr_500_1st_623
+  587_YAHOO_id_37_Synthetic_tr_500_1st_623
+  597_YAHOO_id_47_Synthetic_tr_500_1st_623
+  611_YAHOO_id_61_Synthetic_tr_500_1st_623
+  616_YAHOO_id_66_Synthetic_tr_500_1st_623
+  620_YAHOO_id_70_Synthetic_tr_500_1st_658
+  626_YAHOO_id_76_WebService_tr_500_1st_883
+  630_YAHOO_id_80_WebService_tr_500_1st_631
+  650_YAHOO_id_100_Synthetic_tr_500_1st_623
+  656_YAHOO_id_106_Synthetic_tr_500_1st_658
+  663_YAHOO_id_113_Synthetic_tr_500_1st_658
+  673_YAHOO_id_123_Synthetic_tr_500_1st_893
+  674_YAHOO_id_124_WebService_tr_500_1st_514
+  730_YAHOO_id_180_Synthetic_tr_500_1st_623
+  744_YAHOO_id_194_Synthetic_tr_500_1st_658
+  786_YAHOO_id_236_Synthetic_tr_500_1st_623
