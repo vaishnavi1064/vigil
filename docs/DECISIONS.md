@@ -1059,5 +1059,200 @@ No observed excess is negative. **Zero in every series** (power 0 by constructio
 5. [x] On acceptance, commit the power script under `experiments/pifa/` (`1e5923c`, `experiments/pifa/power/`; re-run output byte-identical to the original).
 6. [ ] Throughput gate: the clean 60-series smoke at 20x, judged by its pass condition, before the full matrix.
 
+## ADR-083 - MATRIX v2: the full matrix on 60 Eva series, its Holm families, its cost, and the code freeze before it
+
+**Status:** Proposed
+**Date:** 2026-11-08
+**Deciders:** the architect (Vaishnavi Chaughule). Drafted by the implementer at the architect's direction, for review.
+**Scope:** the full matrix that ADR-080 left open: series, conditions, detectors, mitigations, repeats, the Holm family of every test, the cost, and what must be built and frozen before Eva runs. N, R, C <= 10, the split, the RQ1 and RQ4 rules, the throughput gate and "Eva once" are ADR-080's and are not reopened here.
+**Number:** next free after ADR-082.
+
+> **Design only.** No pipeline run, no scoring, and no analysis of any Eva data was done for this ADR. Committed with it: the series pick (`c134b2b`) and the throughput-gate config (`d1936ac`, not run). `full.yaml` is not written; the condition and run counts below come from `run_matrix.py plan` on a draft config kept in the session scratchpad.
+
+### Context (measured)
+
+- **ADR-080** (`6bb7da7`) fixed:
+  - the sample: N = 60 series from the curated TSB-AD-U-Eva list, R = 2, and C <= 10 conditions per (detector, mitigation) Holm family;
+  - the decision rules for RQ1 and RQ4;
+  - the throughput gate and "Eva once".
+- **The pick** (`c134b2b`, `experiments/pifa/power/pick_eva60.py`):
+  - **Pool:** 159 passing Eva series in 14 families.
+  - **Allocation:** reproduces ADR-080's: IOPS 4, LTDB 2, MSL 3, NAB 7, NEK 2, OPPORTUNITY 8, SED 1, SMAP 6, SMD 1, SVDB 1, TODS 1, UCR 9, WSD 5, YAHOO 10.
+  - **Determinism and fit:** two runs give the same list. All 60 load through `select_series` with none excluded; all are univariate, 1,073 to 6,000 points; none is in Tuning.
+  - **Load:** one run replays **280,129 readings**, 5.3x the pilot's 52,874, over the same 300 s of replay at 20x.
+- **Stage 1 time** per pipeline run is flat across the sizes measured so far:
+  - pilot, 10 series: 341-357 s;
+  - bcheck2, 14 series: 339-346 s;
+  - a derived crash run: 2-3 s.
+- **For RAW detectors three baselines collapse into `none`.**
+  - **By construction:** `_ReaderWindowed._score` gives a point detector the forwarded readings that survive the mitigation's filter, and `reader-windows`, `allowed-lateness` and `fixed-delay` filter nothing (`mitigations.py:305-310`).
+  - **Measured:** in the pilot, zscore-point under `reader-windows` equals `none` in 350 of 350 per-series cells.
+  - **The gate is different:** it does suppress point rows (271 in one series), but it also equalled `none` in 350 of 350 pilot cells. That is a measurement, not a construction, so it stays.
+- **Stage 2 is a cartesian product today.** `matrix.py` makes one task per detector x mitigation, so `point-reorder` would be paired with the window detectors, where it raises by design.
+- **The analysis code today:**
+  - `against_floor` tests every condition in an analysis against one named floor, pairing by series id only.
+  - `paired()` puts every other setting into CAAS's Holm group, the ablation's own variants included.
+
+### Decision (draft for review)
+
+**1. Series** (`experiments/pifa/power/eva60.txt`, rule and seed in ADR-080 and `pick_eva60.py`):
+`002_NAB_id_2_WebService_tr_1500_1st_4106`, `014_NAB_id_14_WebService_tr_500_1st_1045`, `015_NAB_id_15_Synthetic_tr_1007_1st_2787`, `018_NAB_id_18_Facility_tr_500_1st_669`, `019_NAB_id_19_Facility_tr_1007_1st_1171`, `020_NAB_id_20_Synthetic_tr_1007_1st_2679`, `024_NAB_id_24_Synthetic_tr_1007_1st_2787`, `039_WSD_id_11_WebService_tr_1746_1st_1846`, `058_WSD_id_30_WebService_tr_1136_1st_1236`, `094_WSD_id_66_WebService_tr_3309_1st_3914`, `106_WSD_id_78_WebService_tr_3363_1st_3463`, `139_WSD_id_111_WebService_tr_1701_1st_1801`, `140_MSL_id_1_Sensor_tr_530_1st_630`, `141_MSL_id_2_Sensor_tr_500_1st_550`, `144_MSL_id_5_Sensor_tr_1525_1st_4590`, `191_SMD_id_14_Facility_tr_4596_1st_4696`, `222_LTDB_id_7_Medical_tr_3618_1st_3718`, `223_LTDB_id_8_Medical_tr_4456_1st_4556`, `236_SED_id_3_Medical_tr_3740_1st_3840`, `251_SVDB_id_15_Medical_tr_5421_1st_5521`, `263_IOPS_id_4_WebService_tr_3482_1st_3582`, `266_IOPS_id_7_WebService_tr_4010_1st_4110`, `272_IOPS_id_13_WebService_tr_3442_1st_3542`, `274_IOPS_id_15_WebService_tr_4591_1st_4691`, `281_NEK_id_5_WebService_tr_500_1st_974`, `284_NEK_id_8_WebService_tr_500_1st_976`, `295_TODS_id_9_Synthetic_tr_1250_1st_2046`, `313_UCR_id_11_Sensor_tr_2827_1st_4711`, `344_UCR_id_42_Sensor_tr_2851_1st_5365`, `364_UCR_id_62_Sensor_tr_2833_1st_5988`, `396_UCR_id_94_Medical_tr_1875_1st_5607`, `400_UCR_id_98_Environment_tr_2046_1st_5391`, `401_UCR_id_99_HumanActivity_tr_1671_1st_5920`, `405_UCR_id_103_Sensor_tr_2827_1st_5988`, `436_UCR_id_134_Medical_tr_1875_1st_4526`, `499_UCR_id_197_Environment_tr_2046_1st_5703`, `532_SMAP_id_2_Sensor_tr_2075_1st_5550`, `534_SMAP_id_4_Sensor_tr_1968_1st_4370`, `536_SMAP_id_6_Sensor_tr_2160_1st_5600`, `539_SMAP_id_9_Sensor_tr_1857_1st_4270`, `546_SMAP_id_16_Sensor_tr_2117_1st_4770`, `548_SMAP_id_18_Sensor_tr_2094_1st_5600`, `551_YAHOO_id_1_Synthetic_tr_500_1st_893`, `562_YAHOO_id_12_Synthetic_tr_500_1st_893`, `570_YAHOO_id_20_Synthetic_tr_500_1st_658`, `649_YAHOO_id_99_WebService_tr_500_1st_1386`, `657_YAHOO_id_107_WebService_tr_500_1st_1260`, `658_YAHOO_id_108_Synthetic_tr_500_1st_893`, `689_YAHOO_id_139_WebService_tr_500_1st_1073`, `755_YAHOO_id_205_Synthetic_tr_500_1st_893`, `780_YAHOO_id_230_Synthetic_tr_500_1st_893`, `797_YAHOO_id_247_Synthetic_tr_500_1st_893`, `843_OPPORTUNITY_id_2_HumanActivity_tr_808_1st_908`, `847_OPPORTUNITY_id_6_HumanActivity_tr_808_1st_908`, `849_OPPORTUNITY_id_8_HumanActivity_tr_1100_1st_1200`, `850_OPPORTUNITY_id_9_HumanActivity_tr_895_1st_995`, `854_OPPORTUNITY_id_13_HumanActivity_tr_1477_1st_1577`, `861_OPPORTUNITY_id_20_HumanActivity_tr_2085_1st_2185`, `865_OPPORTUNITY_id_24_HumanActivity_tr_2085_1st_2185`, `867_OPPORTUNITY_id_26_HumanActivity_tr_808_1st_908`.
+
+**2. Matrix.** 6,000-point cut, 1 s interval, 20x, seed 20261011, R = 2, a clean reference per repeat (exactly-once, no faults, the run's own late policy).
+
+*Primary block*: `late_policy: drop`. 10 conditions, 9 tested against the floor.
+
+| condition | fault | delivery mode | why this mode |
+|---|---|---|---|
+| `clean-eo` | none | exactly-once | **the floor**, configured as the reference |
+| `dup1`, `dup5`, `dup10` | 1 / 5 / 10 % of readings re-sent by the producer, gap uniform 0-20 s | exactly-once | without a crash both modes deliver the same, so the floor's mode isolates the fault |
+| `late5`, `late10` | 5 / 10 % late, delay exponential, scale 9 s, min 6 s | exactly-once | as above |
+| `stall5`, `stall10` | source stalls of 60 s over 5 / 10 % of the sources' span | exactly-once | as above |
+| `crash-alo` | this pipeline's recorded crash, 2 per hour (derived, ADR-066/077) | at-least-once | the one fault where the mode matters: it re-delivers 3.0 s of readings |
+| `clean-alo` | none | at-least-once | the confound check: delivery mode alone |
+
+- **Not in the matrix:** `crash-eo`. Exactly-once re-delivers nothing (ADR-066), and the pilot measured 0 excess for every detector.
+- **Why the faulted conditions run under exactly-once:** bcheck and bcheck2, the source of ADR-080's prevalences, ran at-least-once. The pilot's dup5 under the two modes differed by at most 0.2 errors summed over 10 series (zscore 8 vs 8.2; zscore-point 18 vs 18).
+
+*Secondary block*: `late10` under `late_policy: rescore` and `buffer` (allowed lateness 30 s), each with its own floor (`clean-eo` under that policy). It is its own Holm family and is reported separately from RQ1.
+
+*Detectors:* `zscore` (aggregate), `zscore-point` (raw), `chronos-bolt-tiny` (sequence).
+
+*Mitigations, by input level*:
+
+| mitigation | zscore, chronos-bolt-tiny | zscore-point |
+|---|---|---|
+| `none` | yes | yes |
+| `reader-windows` | yes | **cut**: equals `none` by construction |
+| `dedup-perfect`; `dedup-ttl` (60 s); `dedup-content` (30 s) | yes | yes |
+| `gate` | yes | yes |
+| `allowed-lateness` (30 s); `fixed-delay` (10 s) | yes | **cut**: equal `none` by construction |
+| `point-reorder` | no (raises) | yes |
+| `caas`, default (`caas-PAS` / `caas-pt-PS`) | yes | yes |
+| `caas` with protect off (`protect` / `point_protect` false) | yes, ablation only | yes, ablation only |
+
+- **CAAS ablation:** decided from two CAAS scoring directories per detector, because protect is the one scoring-level switch. They cover the 2^3 window grid and the 2^3 point grid, which includes P2.
+- **Scoring directories per detector:** 10 for zscore and chronos-bolt-tiny, 8 for zscore-point.
+- **Parameters** are the pilot's values or the code defaults, with nothing tuned on Eva. CAAS uses the setting frozen by the Tuning sweep (section 4).
+
+**3. Holm families and their C.** Every family is at or under ADR-080's C <= 10 once the three analysis changes below are made.
+
+| test | family | members | C |
+|---|---|---|---|
+| RQ1 (`effect.csv`, floor `clean-eo`) | per (detector, mitigation), primary block | dup1, dup5, dup10, late5, late10, stall5, stall10, crash-alo, clean-alo | **9** |
+| late policies | per (detector, mitigation), secondary block | late10-rescore vs its floor, late10-buffer vs its floor | **2** |
+| RQ4 (`paired.csv`, default grid) | per (condition, detector): zscore, chronos-bolt-tiny | CAAS vs none, reader-windows, 3 dedups, gate, allowed-lateness, fixed-delay | **8** |
+| RQ4 | per (condition, detector): zscore-point | CAAS vs none, 3 dedups, gate, point-reorder | **6** (9 without the cut) |
+| CAAS ablation (grid `ablation`) | per (condition, detector) | CAAS (all on) vs its 7 ablated variants | **7** |
+
+**Flags: what would break C <= 10 if the matrix ran on today's code.** All three fixes go on the build list (section 5).
+- **(i) The secondary block leaks into the primary family.** In one analysis, `against_floor` would test the four secondary conditions against `clean-eo` too, giving C = 13 and comparing across late policies. Fix: a floor per late policy, and a Holm family per (detector, mitigation, block).
+- **(ii) The ablation inflates RQ4.** Read through today's `paired()`, the ablation pass would put 7 ablated variants beside the baselines, giving C = 15 for window detectors and 13 for zscore-point. Fix: the ablation pass compares CAAS only with its own variants.
+- **(iii) Duplicate tests in zscore-point's RQ4 family.** Keeping the three collapsed mitigations would add three copies of the CAAS-vs-`none` test, for C = 9, still under 10. The cut is proposed because a duplicated test only multiplies the Holm correction.
+
+**No power re-run is needed.** C = 9 lies between ADR-080's C = 5 and C = 10 columns, so the minimum detectable prevalence at N = 60 is between 0.166 and 0.184.
+- **Rates with no Tuning estimate:** dup1, dup10, late5 and stall5. A null on any of them is reported as "not detected at this size".
+- **Still listed as not detectable:** ADR-080's #15, zscore late10.
+
+**4. Cost estimate.** Measured inputs are named; everything scaled is an estimate.
+
+| item | normal | batches-of-15 fallback | basis |
+|---|---|---|---|
+| Stage 1 runs | 34 (32 pipeline, 2 derived) | 136 (128 pipeline, 8 derived) | `run_matrix.py plan` on the draft; the fallback is 4 batches, each with its own references and floors |
+| Stage 1 time | ~3.1 h (plan's bound 3.0 h) | ~12.3 h | 32 or 128 runs x ~345 s, measured at 10 and 14 series. That 60 series also take ~345 s is what the gate tests |
+| Throughput gate | 2 runs, ~12 min | -- | `gate60.yaml`, plan bound 0.2 h |
+| Stage 2 tasks | 28 with per-level mitigation lists (33 as today's cartesian product) | same | |
+| chronos-bolt-tiny (CPU fp32) | 11.4 M units; **2.7-43 h** model time over 10 tasks | same: equal run-series count | see below |
+| zscore-point (CPU) | ~35 min | same | bcheck2 on this laptop: 19 s for 168 (run, mitigation, series) cells, so 16,320 cells x 0.113 s x 1.13 for longer series |
+| zscore (CPU) | under an hour, **not measured** | same | 20,400 cells with about a tenth of zscore-point's units each; z-score has no scorer timer |
+| Disk: runs | ~0.5 GB | ~0.5 GB | 2.8 MB per pilot run x 5.3 x 34 |
+| Disk: scores | ~4.6 GB | ~4.6 GB | per-detector pilot sizes x 5.3 x 34/35, per-directory counts; point-CAAS directories 1.8x `none` (bcheck2) |
+| Docker / Kafka volumes | **not measured** | | Docker was not running |
+
+**chronos-bolt-tiny in detail.**
+- **Units:** 0.95 M per baseline directory and 1.9 M per CAAS directory, from 34 runs x 5.3 x the pilot's 5,283 units per run (CAAS has two versions per window).
+- **Rate:** the pilot's scorer timer on Explorer CPU (`scores/_logs/pilot`) gave 0.85 ms per unit for 5 of 7 tasks and 13.7 ms for `reader-windows`. Why `reader-windows` is 15x slower is not known.
+- **Per task:** up to 3.6 h, or 7.2 h for a CAAS directory, in the high case. That is over the pilot's 3 h SLURM limit, so Stage 2 should use `shards: 3`; tasks resume where they stopped anyway.
+- **Not logged:** wall time for any task.
+- **GPU:** fp16 agreement was checked on a V100 at `4a11fd8` (median relative difference 0.00025, rank correlation 0.999998), but GPU throughput was never measured, so no GPU-hours figure is given.
+
+**5. Code freeze. Eva runs once, at one frozen commit.** Every Stage 1 run records that commit (`run_meta.json` `git_sha`) and refuses a dirty tree. Every Stage 2 task scores from a `git archive` of it. Under ADR-080, a run is redone only at that commit and only for an infrastructure failure. **Built before the freeze:**
+1. **CAAS v2 A + C (ADR-079), under option A only:** switches, tests, then ADR-079's Tuning ablation and stall sweep, with K and `cadence_max_cv` frozen by its criteria.
+2. **The Task 2 coefficient ADR** (ADR-079 action item 5): built, or explicitly deferred with the v1 coefficients kept. Either way it is decided before the freeze.
+3. **The `confluent_kafka` import made lazy, and the package pinned in `requirements-bench.txt`.** Stage 2 on Explorer imports it through `matrix` -> `stage1` -> `pipeline_run`.
+4. **Retry logging for the pre-run topic probe.**
+5. **Per-level mitigation lists in the matrix `score` section** (section 2). Without them Stage 2 has 33 tasks: 2 raise (`point-reorder` on the window detectors) and 3 repeat `none`.
+6. **The three analysis changes** in section 3: a floor per late policy with a family per block; an ablation family limited to CAAS variants; and, only if the gate fails, a floor matched per batch.
+7. **The Tuning sensitivity sweep (ADR-071),** with its rule unchanged.
+   - `configs/sensitivity.yaml` predates the matrix format and names `chronos-bolt-small`. It is rewritten for this matrix's detectors before the sweep runs.
+   - Point-level settings (`horizon_ms`) are added to it.
+   - The defaults stay unless beaten by ADR-071's rule.
+8. **The fp16 check for chronos-bolt-tiny, re-run at the frozen commit,** if Stage 2 uses a GPU. CPU fp32, as in the pilot, needs no check.
+9. **Not code, but before Eva:**
+   - the equivalence check (B-12), since if 20x and 1x are not equivalent the matrix's speed changes;
+   - the throughput gate, run at the frozen commit;
+   - `full.yaml` committed, with its `plan` output;
+   - Explorer's environment check at the frozen commit.
+
+**Option A or B, for the architect to decide.**
+- **(A) Build CAAS v2 A + C first, then freeze.**
+  - v2 enters only if it meets ADR-079's Tuning acceptance criteria.
+  - If it fails them, it is reported as a negative result, with its switches kept for the ablation as P2 was. The freeze then goes ahead with v1, decided by those criteria, never by Eva.
+- **(B) Freeze with CAAS v1.** v2 becomes future work.
+
+**Recommendation: (A).**
+1. **Eva once leaves no second chance.** Under (B), v2 can never get an Eva evaluation in this paper; any later v2 claim is Tuning-only.
+2. **Under v1, two of the nine primary conditions are predictable now.** stall5 and stall10 for the window detectors: v1's completeness is blind to stalls by construction (B-check: all 80 short windows reported completeness 1.0, and 355 windows never fired). Spending the one Eva look on a result already predictable from Tuning is a waste.
+3. **(A)'s scope is bounded:** ADR-079 already has a pre-registered Tuning plan and criteria.
+
+Costs of (A):
+- **Time:** a build, a Tuning ablation and a sweep before the freeze, against the PVLDB dates in `docs/PROGRESS.md` section 5 (f). No duration is estimated here.
+- **A remaining gap:** even v2 A + C cannot see windows that never fire (ADR-079's Option 2, B, is not in this freeze).
+
+**6. Throughput gate.** `experiments/pifa/configs/gate60.yaml` (`d1936ac`), drafted and **not run**:
+- the 60 series, clean, exactly-once, `drop`, 20x, one repeat; two pipeline runs, the reference and `eva60-clean-eo`;
+- the pass rule is ADR-080's, quoted in its header, with where each counter is read;
+- to be run at the frozen commit.
+
+### Options Considered
+
+#### Option 1: the matrix above, with RAW redundancies cut and the analysis changes made (draft)
+**Pros:** every family is at C <= 10; each test is asked once; the late-policy block cannot contaminate RQ1. **Cons:** three analysis changes and one matrix change to build before the freeze.
+
+#### Option 2: the faulted conditions under both delivery modes
+**Rejected in this draft:** 21 conditions and 46 pipeline runs (plan on the draft) for a factor the pilot measured as inert without a crash. The RQ1 family would also reach C = 16.
+
+#### Option 3: keep `reader-windows`, `allowed-lateness` and `fixed-delay` for zscore-point
+**Not chosen:** C = 9 is still allowed, but three of the nine tests would repeat the CAAS-vs-`none` test, at the cost of 3 more Stage-2 tasks.
+
+#### Option 4: include `crash-eo`
+**Rejected:** it re-delivers nothing by design (ADR-066), and the pilot measured 0 excess everywhere.
+
+#### Option 5: (B) freeze with CAAS v1
+See section 5. Not recommended, but the architect's call.
+
+### Consequences
+- **Easier:** the full matrix is fully specified apart from the A/B choice. Its families, costs and pass rules are written down before any Eva data exists.
+- **Harder:** the build list (section 5) stands between this ADR and the Eva run. Under (A) it includes a new CAAS component and its Tuning validation.
+- **Cost:** a few laptop hours of Stage 1 and up to about 43 Explorer CPU hours for chronos-bolt-tiny. If the gate fails, Stage 1 grows to about 12 h.
+- **Risk:**
+  - The gate may fail at 5.3x the pilot's read rate. The fallback is fixed, so a failure costs time, not a decision.
+  - Four of the nine primary conditions have no prevalence estimate.
+
+### Validation plan
+- `run_matrix.py plan` on the committed `full.yaml` reproduces the counts above: 14 conditions x 2 repeats, 34 Stage-1 runs, 28 Stage-2 tasks once per-level lists exist.
+- Each analysis change gets a test that fails on today's code:
+  - a secondary condition is not in the primary family;
+  - the ablation family has 7 members;
+  - zscore-point's RQ4 family has 6.
+- The gate runs at the frozen commit and is judged by ADR-080's rule before any `full.yaml` run.
+
+### Action Items
+1. [ ] Commit this ADR as Proposed.
+2. [ ] Architect review: the delivery-mode choice, the RAW cut, the families, and option A or B.
+3. [ ] Build list (section 5), each item with tests; full suite.
+4. [ ] Freeze: tag the commit; equivalence check; the gate; `full.yaml` and its plan; Explorer environment check.
+5. [ ] Eva: Stage 1, Stage 2, calibrate, analyse, once.
+
 ---
 *Living log. Supersede, don't rewrite.*
