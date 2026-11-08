@@ -796,9 +796,9 @@ Applied with every default, each run against its clean reference scored the same
 
 ## ADR-082 - Point-level CAAS default is P1 + P3; P2 off after its dev failure
 
-**Status:** Proposed
+**Status:** Accepted (amended 2026-11-07, before any run)
 **Date:** 2026-11-07
-**Deciders:** the architect (Vaishnavi Chaughule). Drafted by the implementer at the architect's direction. Moves to Accepted only on the architect's review; no code is written before then.
+**Deciders:** the architect (Vaishnavi Chaughule). Drafted by the implementer at the architect's direction; accepted by the architect with one amendment to the criterion, below, before any code or run.
 **Scope:** the default of one switch in `CAASConfig` (`point_trailing`), and a fresh pre-registered test of point-level CAAS. Amends ADR-081's defaults; everything else in ADR-081 stands. Window-level CAAS is unchanged.
 **Number:** ADR-080 stays reserved (`docs/PROGRESS.md` section 5 (b)), so this is ADR-082.
 
@@ -838,13 +838,16 @@ Columns as in `docs/PROGRESS.md` section 0: FA / M pipeline false alarms / misse
 - Nothing else in ADR-081 changes: P1, P3, the settling clock, `point-reorder`, the leakage rule, the defaults W 200 and cadence warm-up 120 (now used only when P2 is switched on).
 - The scoring directory does not change: P2 is a decision setting, so `caas-pt-PS` and `caas-pt-PTS` share one scoring run.
 
-### Pre-registered criterion (verbatim, fixed before any new run exists)
+### Pre-registered criterion (verbatim, fixed before any new run exists; amended by the architect before any run)
 
 > On FRESH Tuning series (the TSB-AD-U Tuning series that pass the pilot's selection rule and are NOT in the pilot's u10 list), zscore-point, conditions late10, stall10, dup5 (at-least-once, drop, 20x, 1 repeat), CAAS with P1+P3 "earns its place" if ALL of:
 >  (1) E(caas) < E(none) on late10 AND on dup5;
 >  (2) E(caas) < E(point-reorder) on dup5;
 >  (3) caas adds 0 pipeline-missed anomalies vs none, summed over all three conditions.
 > stall10 is reported, not judged (P1+P3 is not expected to change it).
+> If E(none) = 0 on late10 or dup5, that part of (1) and (2) is reported as 'no effect to remove' and not judged; the verdict rests on the remaining parts. If both late10 and dup5 have E(none) = 0, the verdict is INCONCLUSIVE (no effect to remove).
+
+**Amendment (architect, 2026-11-07, before any run).** The last two sentences of the criterion were added: a condition with no pipeline-induced errors under `none` cannot show a reduction, and should not count as a failure of the method. Criterion (3) is unaffected and always judged.
 
 **The fresh series, pinned now** (computed from the benchmark's Tuning list and the rule in `configs/pilot.yaml`: first labelled anomaly at or after the training span and before the 6,000-point cut; 24 Tuning series pass, 10 are the pilot's, these 14 remain; all univariate):
 `004_NAB_id_4_Facility_tr_1007_1st_1437`, `007_NAB_id_7_Traffic_tr_624_1st_2087`, `012_NAB_id_12_Synthetic_tr_1007_1st_2787`, `021_NAB_id_21_WebService_tr_500_1st_565`, `045_WSD_id_17_WebService_tr_2566_1st_2666`, `070_WSD_id_42_WebService_tr_2102_1st_2202`, `146_MSL_id_7_Sensor_tr_554_1st_1172`, `347_UCR_id_45_Sensor_tr_2851_1st_5365`, `386_UCR_id_84_Environment_tr_2046_1st_5703`, `543_SMAP_id_13_Sensor_tr_2020_1st_4550`, `573_YAHOO_id_23_Synthetic_tr_500_1st_623`, `583_YAHOO_id_33_WebService_tr_500_1st_1616`, `643_YAHOO_id_93_WebService_tr_500_1st_1038`, `864_OPPORTUNITY_id_23_HumanActivity_tr_895_1st_995`.
@@ -878,8 +881,8 @@ Columns as in `docs/PROGRESS.md` section 0: FA / M pipeline false alarms / misse
 - `experiments/pifa/configs/bcheck2.yaml`: the 14 fresh series, conditions late10, stall10 and dup5 under at-least-once, `drop`, 20x, 1 repeat; committed before any run. Stage 1 into `runs/bcheck2/`; zscore-point under `none`, `point-reorder` and `caas` into `scores/bcheck2/`; calibrated on its own clean reference. The criterion applied mechanically: EARNS or DOES-NOT-EARN.
 
 ### Action Items
-1. [ ] Commit this ADR as Proposed.
-2. [ ] Architect review: Accepted, or changed, before any code.
+1. [x] Commit this ADR as Proposed (`9ab4da3`).
+2. [x] Architect review: Accepted with the criterion amended, before any code or run.
 3. [ ] Change the default, update tests, full suite with integration tests.
 4. [ ] `bcheck2.yaml` committed before any run; Stage 1, scoring, calibration; criterion applied; result in `docs/PROGRESS.md` section 0.
 
