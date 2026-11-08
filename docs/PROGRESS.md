@@ -241,6 +241,44 @@ re-scored`) instead of reporting them n/a. Before `run_matrix.py analyze` is re-
 pilot, those directories must be re-scored or excluded. The committed pilot CSVs (`a387c78`) are
 unaffected.
 
+### Resume here (2026-11-08): ADR-080 accepted, follow-ups part done
+
+Stopped by the architect mid-prompt. No push; no containers running; tree clean apart from the
+untracked pilot PNGs.
+
+**Done and committed (VERIFIED):**
+- `dd8c909`: ADR-080 (Proposed). It holds the power calculation: 10,000 sims per cell of the exact
+  `effect.csv` decision. It proposes N = 60 curated TSB-AD-U-Eva series, C <= 10 conditions per
+  Holm family, and R = 2. Written before any full-matrix data; no runs or scoring were done for it.
+- `6bb7da7`: ADR-080 **Accepted (amended 2026-11-07)**, with two additions:
+  - a throughput gate: a clean 60-series smoke at 20x, or Stage 1 falls back to batches of 15,
+    each with its own reference and floor;
+  - "Eva once": a run is redone only for an infrastructure failure, never for a result.
+
+  ADR-080 action items 1-2 are ticked.
+- `9944743`: `paired()` now picks the default CAAS of the detector's own level, so point-level
+  CAAS (`caas-pt-PS`) gets paired rows.
+  - The new test fails on the old code: no zscore-point rows, and a window-level sensitivity
+    variant was taken for the default.
+  - The equivalence test's placeholder detector `"z"` became `"zscore"`.
+  - Suite without integration tests: 964 passed, 81 deselected. Integration tests were not
+    run; neither changed test file is integration-marked.
+
+**Left from the ADR-080 prompt (PLANNED, not done):**
+1. (a), remainder: re-run the bcheck2 analysis into the scratchpad and show that `paired.csv` is
+   non-empty.
+2. (b): commit `power.py`, `repeats_rq4.py` and `eva_pool.py` under `experiments/pifa/power/`,
+   with a README naming inputs, seeds and expected output.
+   - **They exist only in the session scratchpad**,
+     `C:\Users\chaug\AppData\Local\Temp\claude\f04a14496ce7501b\fb602559-ee5a-43cf-bde9-c6b3619b80e3\scratchpad\power\`,
+     with `power.out` and `repeats_rq4.out`. Copy them first: the scratchpad is not kept.
+   - `power.py` needs the scratch re-analyses of bcheck and bcheck2 beside it, from
+     `analyze.py --runs ... --scores ... --out <dir>/bcheck` and `<dir>/bcheck2`.
+3. (c): tick ADR-082 action items 3-4 (`b40a197`, `cf5878b`), and ADR-080 items 4 (`9944743`)
+   and 5 (once (b) is committed).
+4. (d): record ADR-080 accepted in sections 2, 4 and 5 of this file, with the next step:
+   the MATRIX v2 ADR.
+
 ### Open, not started
 
 The equivalence check (B-12); `full.yaml` and `multisensor.yaml` (neither exists); ADR-079
