@@ -883,8 +883,8 @@ Columns as in `docs/PROGRESS.md` section 0: FA / M pipeline false alarms / misse
 ### Action Items
 1. [x] Commit this ADR as Proposed (`9ab4da3`).
 2. [x] Architect review: Accepted with the criterion amended, before any code or run.
-3. [ ] Change the default, update tests, full suite with integration tests.
-4. [ ] `bcheck2.yaml` committed before any run; Stage 1, scoring, calibration; criterion applied; result in `docs/PROGRESS.md` section 0.
+3. [x] Change the default, update tests, full suite with integration tests (`b40a197`; 1044 passed with the Docker stack up).
+4. [x] `bcheck2.yaml` committed before any run (`db92b53`); Stage 1, scoring, calibration; criterion applied: **EARNS**; result in `docs/PROGRESS.md` section 0 (`cf5878b`).
 
 ## ADR-080 - Why we continue after the pilot's NO-GO: power, sample size, and the full-matrix rule
 
@@ -1055,8 +1055,8 @@ No observed excess is negative. **Zero in every series** (power 0 by constructio
 1. [x] Commit this ADR as Proposed (`dd8c909`).
 2. [x] Architect review: Accepted with two additions (throughput gate, Eva once), before any full-matrix data.
 3. [ ] MATRIX v2 ADR: conditions with C <= 10 per family (or a re-run calculation), and the 60 Eva series listed by the rule, stratified and seeded, before any run.
-4. [ ] Fix `paired()` to include point-level CAAS (`caas-pt-PS`), with a test, before the full matrix is analysed.
-5. [ ] On acceptance, commit the power script under `experiments/pifa/`.
+4. [x] Fix `paired()` to include point-level CAAS (`caas-pt-PS`), with a test, before the full matrix is analysed (`9944743`; bcheck2's `paired.csv` now has its six `caas-pt-PS` rows).
+5. [x] On acceptance, commit the power script under `experiments/pifa/` (`1e5923c`, `experiments/pifa/power/`; re-run output byte-identical to the original).
 6. [ ] Throughput gate: the clean 60-series smoke at 20x, judged by its pass condition, before the full matrix.
 
 ---
