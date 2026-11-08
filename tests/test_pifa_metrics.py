@@ -253,6 +253,32 @@ def test_cells_whose_status_is_not_ok_are_left_out_of_the_paired_and_floor_table
     assert {r["detector"] for r in paired(rows)} == {"zscore"}
 
 
+def test_paired_compares_each_detector_against_the_default_caas_of_its_own_level():
+    # The CAAS side used to be found by the prefix "caas-PAS": a point-level label never has
+    # it, so a RAW detector got no paired rows, and a window-level sensitivity variant listed
+    # first was taken for the default.
+    rows = []
+    for s in range(8):
+        sid = f"s{s}"
+        rows.append(_cell("dup", "zscore-point", "none", 3, series=sid))
+        rows.append(_cell("dup", "zscore-point", "point-reorder", 2, series=sid))
+        rows.append(_cell("dup", "zscore-point", "caas-pt-PS", 0, series=sid))
+        rows.append(_cell("dup", "zscore", "caas-PAS-kappa2.0", 5, series=sid))
+        rows.append(_cell("dup", "zscore", "caas-PAS", 0, series=sid))
+        rows.append(_cell("dup", "zscore", "none", 1, series=sid))
+    out = {(r["detector"], r["against"]): r for r in paired(rows)}
+    assert set(out) == {
+        ("zscore-point", "none"),
+        ("zscore-point", "point-reorder"),
+        ("zscore", "caas-PAS-kappa2.0"),
+        ("zscore", "none"),
+    }
+    assert {r["caas"] for r in out.values() if r["detector"] == "zscore-point"} == {"caas-pt-PS"}
+    assert {r["caas"] for r in out.values() if r["detector"] == "zscore"} == {"caas-PAS"}
+    assert out[("zscore-point", "none")]["mean_error_difference"] == -3
+    assert out[("zscore-point", "point-reorder")]["mean_error_difference"] == -2
+
+
 def _write(path, rows):
     import pyarrow as pa
     import pyarrow.parquet as pq

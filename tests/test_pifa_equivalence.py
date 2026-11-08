@@ -54,7 +54,7 @@ def _row(condition, series, errors, repeat=0, mitigation="none"):
         "condition": condition,
         "repeat": repeat,
         "is_reference": False,
-        "detector": "z",
+        "detector": "zscore",
         "mitigation": mitigation,
         "series_id": series,
         "pipeline_false_alarms": errors,

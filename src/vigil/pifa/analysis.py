@@ -38,12 +38,14 @@ from vigil.caas.config import CAASConfig
 from vigil.caas.sweeps import ablation_grid, point_ablation_grid, sensitivity_grid
 from vigil.pifa.alerting import baseline_units, caas_units, effective_scores, suppressed_spans
 from vigil.pifa.export import read_table
+from vigil.pifa.inputs import InputLevel
 from vigil.pifa.metrics import (
     SeriesContext,
     bootstrap_ci,
     evaluate_series,
     paired_test,
 )
+from vigil.pifa.scoring.detectors import build_detector
 from vigil.pifa.stage1 import Condition, reference_of
 
 WINDOW_MS = 30_000
@@ -439,8 +441,18 @@ def pareto(summary: list[dict]) -> list[dict]:
     return out
 
 
+def default_caas_label(detector: str) -> str:
+    """The CAAS setting a detector's paired comparisons are made against: all components on,
+    at the detector's own level -- point-level CAAS for a RAW detector (ADR-081, ADR-082),
+    window-level otherwise. An unknown detector raises rather than being guessed at."""
+    if build_detector(detector).level is InputLevel.RAW:
+        return CAASConfig().point_label
+    return CAASConfig().label
+
+
 def paired(per_series: list[dict]) -> list[dict]:
-    """CAAS (all components on) against every other setting, paired by series.
+    """CAAS (all components on, at the detector's level) against every other setting, paired
+    by series.
 
     Repeats are averaged per series first: the series is the unit of independence (ADR-073),
     and testing each repeat separately would multiply small tests of one question.
@@ -456,8 +468,8 @@ def paired(per_series: list[dict]) -> list[dict]:
         groups[(condition, detector)][mitigation][sid] = statistics.fmean(errs)
     out = []
     for (condition, detector), by_mitigation in sorted(groups.items()):
-        caas = next((m for m in by_mitigation if m.startswith("caas-PAS")), None)
-        if caas is None:
+        caas = default_caas_label(detector)
+        if caas not in by_mitigation:
             continue
         group_start = len(out)
         for other, values in sorted(by_mitigation.items()):
