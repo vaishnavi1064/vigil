@@ -1,0 +1,9 @@
+condition,repeat,detector,mitigation,series,anomalies_lost_vs_none_lower_bound
+fresh14-dup5-alo,0,zscore-point,caas-pt-PS,14,0.0
+fresh14-dup5-alo,0,zscore-point,point-reorder,14,0.0
+fresh14-late10-alo,0,zscore-point,caas-pt-PS,14,0.0
+fresh14-late10-alo,0,zscore-point,point-reorder,14,0.0
+fresh14-stall10-alo,0,zscore-point,caas-pt-PS,14,0.0
+fresh14-stall10-alo,0,zscore-point,point-reorder,14,0.0
+reference-f2a8d06789,0,zscore-point,caas-pt-PS,14,0.0
+reference-f2a8d06789,0,zscore-point,point-reorder,14,0.0

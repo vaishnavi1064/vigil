@@ -1,0 +1,13 @@
+condition,detector,mitigation,status,repeats,pipeline_errors_mean,pipeline_errors_sd,pipeline_false_alarms_mean,pipeline_false_alarms_sd,pipeline_missed_mean,pipeline_missed_sd,detected_mean,detected_sd,false_alarm_episodes_mean,false_alarm_episodes_sd,vus_pr_mean,vus_pr_sd,time_to_confirmed_alert_ms_mean,time_to_confirmed_alert_ms_sd
+fresh14-dup5-alo,zscore-point,caas-pt-PS,ok,1,0.0,,0.0,,0.0,,17.0,,235.0,,0.14417599873782255,,123888.88888888889,
+fresh14-dup5-alo,zscore-point,none,ok,1,26.0,,26.0,,0.0,,17.0,,258.0,,0.14165422620228638,,85777.77777777778,
+fresh14-dup5-alo,zscore-point,point-reorder,ok,1,21.0,,21.0,,0.0,,17.0,,250.0,,0.14227051777948838,,123888.88888888889,
+fresh14-late10-alo,zscore-point,caas-pt-PS,ok,1,6.0,,6.0,,0.0,,17.0,,238.0,,0.14305125362516188,,121222.22222222222,
+fresh14-late10-alo,zscore-point,none,ok,1,26.0,,26.0,,0.0,,17.0,,258.0,,0.14247440483304444,,83000.0,
+fresh14-late10-alo,zscore-point,point-reorder,ok,1,6.0,,6.0,,0.0,,17.0,,238.0,,0.14305125362516188,,121222.22222222222,
+fresh14-stall10-alo,zscore-point,caas-pt-PS,ok,1,15.0,,15.0,,0.0,,17.0,,227.0,,0.14328852466862954,,122222.22222222222,
+fresh14-stall10-alo,zscore-point,none,ok,1,15.0,,15.0,,0.0,,17.0,,227.0,,0.14275389509784542,,85777.77777777778,
+fresh14-stall10-alo,zscore-point,point-reorder,ok,1,15.0,,15.0,,0.0,,17.0,,227.0,,0.14328852466862954,,122222.22222222222,
+reference-f2a8d06789,zscore-point,caas-pt-PS,ok,1,,,,,,,17.0,,235.0,,0.14408058075285984,,123611.11111111111,
+reference-f2a8d06789,zscore-point,none,ok,1,,,,,,,17.0,,235.0,,0.14353984691205107,,85777.77777777778,
+reference-f2a8d06789,zscore-point,point-reorder,ok,1,,,,,,,17.0,,235.0,,0.14408058075285984,,123611.11111111111,

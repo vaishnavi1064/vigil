@@ -1,0 +1,18 @@
+repeats.csv: 126 rows with a pipeline-error SD; SD == 0 in 119; max 0.71
+pilot per-series cells (condition, detector, mitigation, series): 1260; with any repeat-to-repeat difference: 7
+mean within-series repeat variance 0.0013; mean between-series variance of series means 0.4756
+  ('u10-dup5-eo', 'zscore-point', 'none') {'003_NAB': [2.0, 2.0, 2.0, 2.0, 2.0], '038_WSD': [3.0, 3.0, 3.0, 3.0, 3.0], '142_MSL': [1.0, 1.0, 1.0, 1.0, 1.0], '270_IOPS': [1.0, 1.0, 1.0, 1.0, 1.0], '300_TODS': [10.0, 10.0, 10.0, 10.0, 10.0], '305_UCR': [1.0, 1.0, 1.0, 1.0, 1.0]}
+  ('u10-dup5-alo', 'zscore', 'none') {'235_SED': [4.0, 4.0, 5.0, 4.0, 4.0], '305_UCR': [3.0, 3.0, 3.0, 3.0, 3.0], '535_SMAP': [1.0, 1.0, 1.0, 1.0, 1.0]}
+  ('u10-crash-alo', 'zscore-point', 'none') {'142_MSL': [1.0, 1.0, 0.0, 0.0, 1.0], '300_TODS': [1.0, 1.0, 1.0, 1.0, 1.0]}
+
+RQ4 supplementary (zscore-point, caas-pt-PS minus baseline, per series):
+  bcheck  u10-late10-alo       vs none          n=10 nonzero=3 worse=0 sum=-16  power N=20:0.23/0.11/0.04 30:0.71/0.56/0.39 40:0.95/0.89/0.81 60:1.00/1.00/0.99 80:1.00/1.00/1.00
+  bcheck  u10-late10-alo       vs point-reorder n=10 nonzero=0 worse=0 sum=0  (no difference; not simulated)
+  bcheck  u10-stall10-alo      vs none          n=10 nonzero=0 worse=0 sum=0  (no difference; not simulated)
+  bcheck  u10-stall10-alo      vs point-reorder n=10 nonzero=0 worse=0 sum=0  (no difference; not simulated)
+  bcheck2 fresh14-dup5-alo     vs none          n=14 nonzero=10 worse=0 sum=-26  power N=20:1.00/1.00/0.99 30:1.00/1.00/1.00 40:1.00/1.00/1.00 60:1.00/1.00/1.00 80:1.00/1.00/1.00
+  bcheck2 fresh14-dup5-alo     vs point-reorder n=14 nonzero=9 worse=0 sum=-21  power N=20:0.99/0.98/0.93 30:1.00/1.00/1.00 40:1.00/1.00/1.00 60:1.00/1.00/1.00 80:1.00/1.00/1.00
+  bcheck2 fresh14-late10-alo   vs none          n=14 nonzero=6 worse=1 sum=-20  power N=20:0.21/0.12/0.06 30:0.55/0.42/0.29 40:0.79/0.68/0.56 60:0.97/0.94/0.90 80:1.00/0.99/0.98
+  bcheck2 fresh14-late10-alo   vs point-reorder n=14 nonzero=0 worse=0 sum=0  (no difference; not simulated)
+  bcheck2 fresh14-stall10-alo  vs none          n=14 nonzero=0 worse=0 sum=0  (no difference; not simulated)
+  bcheck2 fresh14-stall10-alo  vs point-reorder n=14 nonzero=0 worse=0 sum=0  (no difference; not simulated)

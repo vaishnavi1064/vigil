@@ -1,0 +1,88 @@
+== Observed per-series excess under `none` (sorted descending) ==
+[ 0] pilot   chronos-bolt-tiny clean-alo    n=10 prevalence=0/10=0.00 neg=0 sum=0 mean=0.000 values=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[ 1] pilot   chronos-bolt-tiny crash-alo    n=10 prevalence=0/10=0.00 neg=0 sum=0 mean=0.000 values=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[ 2] pilot   chronos-bolt-tiny crash-eo     n=10 prevalence=0/10=0.00 neg=0 sum=0 mean=0.000 values=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[ 3] pilot   chronos-bolt-tiny dup5-alo     n=10 prevalence=0/10=0.00 neg=0 sum=0 mean=0.000 values=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[ 4] pilot   chronos-bolt-tiny dup5-eo      n=10 prevalence=0/10=0.00 neg=0 sum=0 mean=0.000 values=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[ 5] pilot   zscore            clean-alo    n=10 prevalence=0/10=0.00 neg=0 sum=0 mean=0.000 values=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[ 6] pilot   zscore            crash-alo    n=10 prevalence=0/10=0.00 neg=0 sum=0 mean=0.000 values=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[ 7] pilot   zscore            crash-eo     n=10 prevalence=0/10=0.00 neg=0 sum=0 mean=0.000 values=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[ 8] pilot   zscore            dup5-alo     n=10 prevalence=3/10=0.30 neg=0 sum=8.2 mean=0.820 values=[4.2, 3.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[ 9] pilot   zscore            dup5-eo      n=10 prevalence=3/10=0.30 neg=0 sum=8 mean=0.800 values=[4.0, 3.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[10] pilot   zscore-point      clean-alo    n=10 prevalence=0/10=0.00 neg=0 sum=0 mean=0.000 values=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[11] pilot   zscore-point      crash-alo    n=10 prevalence=2/10=0.20 neg=0 sum=1.6 mean=0.160 values=[1.0, 0.6, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[12] pilot   zscore-point      crash-eo     n=10 prevalence=0/10=0.00 neg=0 sum=0 mean=0.000 values=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[13] pilot   zscore-point      dup5-alo     n=10 prevalence=6/10=0.60 neg=0 sum=18 mean=1.800 values=[10.0, 3.0, 2.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+[14] pilot   zscore-point      dup5-eo      n=10 prevalence=6/10=0.60 neg=0 sum=18 mean=1.800 values=[10.0, 3.0, 2.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+[15] bcheck  zscore            late10-alo   n=10 prevalence=1/10=0.10 neg=0 sum=3 mean=0.300 values=[3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[16] bcheck  zscore-point      late10-alo   n=10 prevalence=3/10=0.30 neg=0 sum=16 mean=1.600 values=[13.0, 2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[17] bcheck  zscore            stall10-alo  n=10 prevalence=3/10=0.30 neg=0 sum=4 mean=0.400 values=[2.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[18] bcheck  zscore-point      stall10-alo  n=10 prevalence=2/10=0.20 neg=0 sum=4 mean=0.400 values=[3.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[19] bcheck2 zscore-point      dup5-alo     n=14 prevalence=10/14=0.71 neg=0 sum=26 mean=1.857 values=[17.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+[20] bcheck2 zscore-point      late10-alo   n=14 prevalence=5/14=0.36 neg=0 sum=26 mean=1.857 values=[20.0, 2.0, 2.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+[21] bcheck2 zscore-point      stall10-alo  n=14 prevalence=5/14=0.36 neg=0 sum=15 mean=1.071 values=[7.0, 4.0, 2.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+== Simulated power P(REAL), 10,000 sims per cell, others in family null ==
+effect                                       N=20           N=30           N=40           N=60           N=80            (each cell: C=5/C=10/C=20)
+[ 8] pilot   zscore            dup5-alo     0.23/0.11/0.04  0.72/0.57/0.41  0.94/0.89/0.80  1.00/1.00/0.99  1.00/1.00/1.00
+[ 9] pilot   zscore            dup5-eo      0.22/0.11/0.05  0.72/0.57/0.41  0.94/0.89/0.80  1.00/1.00/0.99  1.00/1.00/1.00
+[11] pilot   zscore-point      crash-alo    0.03/0.01/0.00  0.24/0.12/0.06  0.56/0.41/0.27  0.93/0.87/0.79  0.99/0.99/0.94
+[13] pilot   zscore-point      dup5-alo     0.98/0.94/0.87  1.00/1.00/1.00  1.00/1.00/1.00  1.00/1.00/1.00  1.00/1.00/1.00
+[14] pilot   zscore-point      dup5-eo      0.98/0.94/0.87  1.00/1.00/1.00  1.00/1.00/1.00  1.00/1.00/1.00  1.00/1.00/1.00
+[15] bcheck  zscore            late10-alo   0.00/0.00/0.00  0.01/0.00/0.00  0.04/0.02/0.00  0.25/0.14/0.07  0.56/0.42/0.18
+[16] bcheck  zscore-point      late10-alo   0.23/0.11/0.05  0.72/0.57/0.41  0.94/0.89/0.80  1.00/1.00/0.99  1.00/1.00/1.00
+[17] bcheck  zscore            stall10-alo  0.23/0.11/0.05  0.72/0.57/0.42  0.94/0.89/0.80  1.00/1.00/0.99  1.00/1.00/1.00
+[18] bcheck  zscore-point      stall10-alo  0.03/0.01/0.00  0.24/0.13/0.06  0.57/0.41/0.28  0.93/0.87/0.79  0.99/0.99/0.94
+[19] bcheck2 zscore-point      dup5-alo     1.00/1.00/0.99  1.00/1.00/1.00  1.00/1.00/1.00  1.00/1.00/1.00  1.00/1.00/1.00
+[20] bcheck2 zscore-point      late10-alo   0.42/0.26/0.14  0.89/0.80/0.67  0.99/0.98/0.95  1.00/1.00/1.00  1.00/1.00/1.00
+[21] bcheck2 zscore-point      stall10-alo  0.42/0.26/0.14  0.90/0.81/0.68  0.99/0.97/0.94  1.00/1.00/1.00  1.00/1.00/1.00
+
+== Same cells, DERIVED binomial check (p = 2^(1-k), prevalence = observed) ==
+k_min: {5: 8, 10: 9, 20: 10}
+[ 8] pilot   zscore            dup5-alo     0.23/0.11/0.05  0.72/0.57/0.41  0.94/0.89/0.80  1.00/1.00/0.99  1.00/1.00/1.00
+[ 9] pilot   zscore            dup5-eo      0.23/0.11/0.05  0.72/0.57/0.41  0.94/0.89/0.80  1.00/1.00/0.99  1.00/1.00/1.00
+[11] pilot   zscore-point      crash-alo    0.03/0.01/0.00  0.24/0.13/0.06  0.56/0.41/0.27  0.93/0.87/0.79  0.99/0.99/0.97
+[13] pilot   zscore-point      dup5-alo     0.98/0.94/0.87  1.00/1.00/1.00  1.00/1.00/1.00  1.00/1.00/1.00  1.00/1.00/1.00
+[14] pilot   zscore-point      dup5-eo      0.98/0.94/0.87  1.00/1.00/1.00  1.00/1.00/1.00  1.00/1.00/1.00  1.00/1.00/1.00
+[15] bcheck  zscore            late10-alo   0.00/0.00/0.00  0.01/0.00/0.00  0.04/0.02/0.01  0.25/0.14/0.07  0.55/0.41/0.28
+[16] bcheck  zscore-point      late10-alo   0.23/0.11/0.05  0.72/0.57/0.41  0.94/0.89/0.80  1.00/1.00/0.99  1.00/1.00/1.00
+[17] bcheck  zscore            stall10-alo  0.23/0.11/0.05  0.72/0.57/0.41  0.94/0.89/0.80  1.00/1.00/0.99  1.00/1.00/1.00
+[18] bcheck  zscore-point      stall10-alo  0.03/0.01/0.00  0.24/0.13/0.06  0.56/0.41/0.27  0.93/0.87/0.79  0.99/0.99/0.97
+[19] bcheck2 zscore-point      dup5-alo     1.00/1.00/0.99  1.00/1.00/1.00  1.00/1.00/1.00  1.00/1.00/1.00  1.00/1.00/1.00
+[20] bcheck2 zscore-point      late10-alo   0.43/0.26/0.14  0.89/0.80/0.67  0.99/0.98/0.95  1.00/1.00/1.00  1.00/1.00/1.00
+[21] bcheck2 zscore-point      stall10-alo  0.43/0.26/0.14  0.89/0.80/0.67  0.99/0.98/0.95  1.00/1.00/1.00  1.00/1.00/1.00
+max |simulated - derived| over all cells: 0.099
+
+== Smallest grid N with simulated power >= 0.8 ==
+[ 8] pilot   zscore            dup5-alo     C=5: 40  C=10: 40  C=20: 60
+[ 9] pilot   zscore            dup5-eo      C=5: 40  C=10: 40  C=20: 40
+[11] pilot   zscore-point      crash-alo    C=5: 60  C=10: 60  C=20: 80
+[13] pilot   zscore-point      dup5-alo     C=5: 20  C=10: 20  C=20: 20
+[14] pilot   zscore-point      dup5-eo      C=5: 20  C=10: 20  C=20: 20
+[15] bcheck  zscore            late10-alo   C=5: none <= 80  C=10: none <= 80  C=20: none <= 80
+[16] bcheck  zscore-point      late10-alo   C=5: 40  C=10: 40  C=20: 40
+[17] bcheck  zscore            stall10-alo  C=5: 40  C=10: 40  C=20: 40
+[18] bcheck  zscore-point      stall10-alo  C=5: 60  C=10: 60  C=20: 80
+[19] bcheck2 zscore-point      dup5-alo     C=5: 20  C=10: 20  C=20: 20
+[20] bcheck2 zscore-point      late10-alo   C=5: 30  C=10: 40  C=20: 40
+[21] bcheck2 zscore-point      stall10-alo  C=5: 30  C=10: 30  C=20: 40
+
+== DERIVED minimum detectable prevalence (power 0.8), any excess size ==
+   N C=5     C=10    C=20   
+  20 0.469   0.519   0.568  
+  30 0.322   0.357   0.392  
+  40 0.245   0.272   0.299  
+  60 0.166   0.184   0.202  
+  80 0.125   0.139   0.153  
+
+No-effect cells (every series 0 under `none`; power is 0 by construction):
+  pilot chronos-bolt-tiny clean-alo
+  pilot chronos-bolt-tiny crash-alo
+  pilot chronos-bolt-tiny crash-eo
+  pilot chronos-bolt-tiny dup5-alo
+  pilot chronos-bolt-tiny dup5-eo
+  pilot zscore clean-alo
+  pilot zscore crash-alo
+  pilot zscore crash-eo
+  pilot zscore-point clean-alo
+  pilot zscore-point crash-eo

@@ -1,0 +1,5 @@
+condition,detector,caas,against,series,mean_error_difference,ci_low,ci_high,p_value,p_holm
+u10-late10-alo,zscore-point,caas-pt-PS,none,10,-1.6,-4.4,-0.1,0.2527,0.5054
+u10-late10-alo,zscore-point,caas-pt-PS,point-reorder,10,0.0,0.0,0.0,1.0,1.0
+u10-stall10-alo,zscore-point,caas-pt-PS,none,10,0.0,0.0,0.0,1.0,1.0
+u10-stall10-alo,zscore-point,caas-pt-PS,point-reorder,10,0.0,0.0,0.0,1.0,1.0

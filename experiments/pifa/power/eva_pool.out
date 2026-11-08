@@ -1,0 +1,4 @@
+tuning: 48 series, 24 pass; families 10: {'IOPS': 1, 'MSL': 2, 'NAB': 5, 'OPPORTUNITY': 2, 'SED': 1, 'SMAP': 2, 'TODS': 1, 'UCR': 3, 'WSD': 3, 'YAHOO': 4}
+eval: 350 series, 159 pass; families 14: {'IOPS': 9, 'LTDB': 4, 'MSL': 7, 'NAB': 20, 'NEK': 5, 'OPPORTUNITY': 23, 'SED': 2, 'SMAP': 17, 'SMD': 1, 'SVDB': 1, 'TODS': 1, 'UCR': 27, 'WSD': 12, 'YAHOO': 30}
+eval-full: 822 series, 332 pass; families 14: {'IOPS': 9, 'LTDB': 4, 'MSL': 7, 'NAB': 20, 'NEK': 5, 'OPPORTUNITY': 23, 'SED': 2, 'SMAP': 17, 'SMD': 1, 'SVDB': 1, 'TODS': 1, 'UCR': 50, 'WSD': 59, 'YAHOO': 133}
+eval within eval-full: True | eval & tuning: 0 | eval-full & tuning: 0

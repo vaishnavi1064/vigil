@@ -1,0 +1,9 @@
+condition,repeat,detector,mitigation,pipeline_errors,time_to_confirmed_alert_ms,pareto_optimal
+u10-late10-alo,0,zscore,none,3.0,60166.666666666664,True
+u10-late10-alo,0,zscore-point,caas-pt-PS,0.0,51000.0,True
+u10-late10-alo,0,zscore-point,none,16.0,11500.0,True
+u10-late10-alo,0,zscore-point,point-reorder,0.0,51000.0,True
+u10-stall10-alo,0,zscore,none,4.0,101142.85714285714,True
+u10-stall10-alo,0,zscore-point,caas-pt-PS,4.0,49500.0,False
+u10-stall10-alo,0,zscore-point,none,4.0,11285.714285714286,True
+u10-stall10-alo,0,zscore-point,point-reorder,4.0,49500.0,False

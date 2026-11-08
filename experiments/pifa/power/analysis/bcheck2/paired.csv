@@ -1,0 +1,7 @@
+condition,detector,caas,against,series,mean_error_difference,ci_low,ci_high,p_value,p_holm
+fresh14-dup5-alo,zscore-point,caas-pt-PS,none,14,-1.8571428571428572,-4.285714285714286,-0.5,0.002,0.004
+fresh14-dup5-alo,zscore-point,caas-pt-PS,point-reorder,14,-1.5,-3.357142857142857,-0.42857142857142855,0.0048,0.0048
+fresh14-late10-alo,zscore-point,caas-pt-PS,none,14,-1.4285714285714286,-3.642857142857143,-0.07142857142857142,0.1208,0.2416
+fresh14-late10-alo,zscore-point,caas-pt-PS,point-reorder,14,0.0,0.0,0.0,1.0,1.0
+fresh14-stall10-alo,zscore-point,caas-pt-PS,none,14,0.0,0.0,0.0,1.0,1.0
+fresh14-stall10-alo,zscore-point,caas-pt-PS,point-reorder,14,0.0,0.0,0.0,1.0,1.0

@@ -1,0 +1,7 @@
+condition,repeat,detector,mitigation,series,anomalies_lost_vs_none_lower_bound
+reference-3e2101c01b,0,zscore-point,caas-pt-PS,10,0.0
+reference-3e2101c01b,0,zscore-point,point-reorder,10,0.0
+u10-late10-alo,0,zscore-point,caas-pt-PS,10,0.0
+u10-late10-alo,0,zscore-point,point-reorder,10,0.0
+u10-stall10-alo,0,zscore-point,caas-pt-PS,10,0.0
+u10-stall10-alo,0,zscore-point,point-reorder,10,0.0
