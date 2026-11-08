@@ -1330,13 +1330,13 @@ Costs of (A):
 
 ## ADR-084 - CAAS v2-A alone: a fresh, pre-registered test of the cadence-based wait
 
-**Status:** Proposed
+**Status:** Accepted (amended 2026-11-08)
 **Date:** 2026-11-08
-**Deciders:** the architect (Vaishnavi Chaughule). Drafted by the implementer at the architect's direction, for review.
+**Deciders:** the architect (Vaishnavi Chaughule). Drafted by the implementer at the architect's direction; accepted by the architect with amendments, below, before any run.
 **Scope:** whether ADR-079's A, without C, enters the freeze (ADR-083), decided by a fresh test on series that played no part in any CAAS choice. Code: none. A and C are built (`cacb564`); this only chooses which switches the test judges.
 **Number:** next free after ADR-083.
 
-> Nothing under "Decision" is run. The 24 series are picked and committed (`dc83fbb`); no pipeline run, scoring or analysis has touched them.
+> Nothing under "Decision" is run. The 48 series are picked and committed (`358672c`); no pipeline run, scoring or analysis has touched them. The 24-series pick drafted first (`dc83fbb`) was never run and is superseded.
 
 ### Context (measured)
 
@@ -1372,26 +1372,26 @@ Costs of (A):
 
 **Tuning is exhausted for this question.** ADR-079's validation used all 24 TSB-AD-U Tuning series that pass the pilot's selection rule.
 
-### Decision (draft for review)
+### Decision
 
 **v2 = A on, C off: `caas-PASK`** (`expected_from_cadence` true, `late_penalty_only_incomplete` false).
 - C stays a switch, off, reported as a negative result (ADR-079).
 - No parameter changes: K = 120 and `cadence_max_cv` = 0.1.
 
-**Fresh data:** 24 series from TSB-AD-U **Eva-Full minus the curated Eva list**, picked by `experiments/pifa/power/pick_fresh24.py` (`dc83fbb`):
+**Fresh data:** 48 series from TSB-AD-U **Eva-Full minus the curated Eva list**, picked by `experiments/pifa/power/pick_fresh48.py` (`358672c`):
 - **Pool:** Eva-Full 822, curated Eva 350, the difference 472. 173 of them pass the pilot's selection rule, in only **three families**: UCR 23, WSD 47 and YAHOO 103.
-- **Allocation:** ADR-080's rule (`pick_eva60.allocate`, unchanged): one per family, the rest by largest remainder. That gives **UCR 4, WSD 7, YAHOO 13**.
-- **Draw:** random within each family, seed 20261011, prefix `vigil-pifa-fresh24`.
+- **Allocation:** **16 per family**, equal rather than proportional, so no family dominates.
+- **Draw:** random within each family, seed 20261011, prefix `vigil-pifa-fresh48`.
 - **Disjointness, proven by the script's own output:** 0 overlap with the 60 Eva series (`eva60.txt`), 0 with the curated Eva list, 0 with Tuning, and 0 with caas_v2_val's 24 series.
-- **Fit:** all 24 load through `select_series` with none excluded. They are univariate, 1,420 to 6,000 points, 84,996 points in all.
+- **Fit:** all 48 load through `select_series` with none excluded. They are univariate, 1,420 to 6,000 points, **215,012 points in all**, about twice the 108,056 readings per run of the Tuning validation.
 - **The series:**
-  `030_WSD_id_2_WebService_tr_4499_1st_4599`, `071_WSD_id_43_WebService_tr_3387_1st_3487`, `085_WSD_id_57_WebService_tr_780_1st_880`, `102_WSD_id_74_WebService_tr_3306_1st_3639`, `103_WSD_id_75_WebService_tr_1375_1st_1475`, `115_WSD_id_87_WebService_tr_2252_1st_2352`, `123_WSD_id_95_WebService_tr_4559_1st_4901`, `353_UCR_id_51_Medical_tr_1875_1st_3198`, `383_UCR_id_81_Medical_tr_1875_1st_3198`, `484_UCR_id_182_Medical_tr_1875_1st_5759`, `527_UCR_id_225_Medical_tr_3000_1st_5948`, `576_YAHOO_id_26_Synthetic_tr_500_1st_658`, `578_YAHOO_id_28_Synthetic_tr_500_1st_623`, `585_YAHOO_id_35_WebService_tr_500_1st_577`, `587_YAHOO_id_37_Synthetic_tr_500_1st_623`, `597_YAHOO_id_47_Synthetic_tr_500_1st_623`, `600_YAHOO_id_50_Synthetic_tr_500_1st_658`, `613_YAHOO_id_63_Synthetic_tr_500_1st_623`, `675_YAHOO_id_125_Synthetic_tr_500_1st_623`, `690_YAHOO_id_140_WebService_tr_500_1st_696`, `703_YAHOO_id_153_Synthetic_tr_500_1st_623`, `705_YAHOO_id_155_WebService_tr_500_1st_1279`, `750_YAHOO_id_200_WebService_tr_500_1st_591`, `782_YAHOO_id_232_Synthetic_tr_500_1st_623`.
+  `031_WSD_id_3_WebService_tr_826_1st_926`, `042_WSD_id_14_WebService_tr_3015_1st_3115`, `051_WSD_id_23_WebService_tr_3919_1st_5154`, `062_WSD_id_34_WebService_tr_3371_1st_3471`, `065_WSD_id_37_WebService_tr_3451_1st_3551`, `066_WSD_id_38_WebService_tr_3320_1st_3420`, `078_WSD_id_50_WebService_tr_2449_1st_2549`, `080_WSD_id_52_WebService_tr_1538_1st_1638`, `090_WSD_id_62_WebService_tr_2281_1st_2381`, `096_WSD_id_68_WebService_tr_1341_1st_1441`, `098_WSD_id_70_WebService_tr_3575_1st_3675`, `104_WSD_id_76_WebService_tr_3047_1st_3147`, `115_WSD_id_87_WebService_tr_2252_1st_2352`, `120_WSD_id_92_WebService_tr_2329_1st_2429`, `126_WSD_id_98_WebService_tr_657_1st_757`, `136_WSD_id_108_WebService_tr_3414_1st_3514`, `324_UCR_id_22_Medical_tr_1875_1st_5865`, `328_UCR_id_26_Medical_tr_1913_1st_3474`, `335_UCR_id_33_Medical_tr_1875_1st_4526`, `353_UCR_id_51_Medical_tr_1875_1st_3198`, `359_UCR_id_57_Medical_tr_1913_1st_3474`, `383_UCR_id_81_Medical_tr_1875_1st_3198`, `397_UCR_id_95_Medical_tr_1830_1st_4675`, `398_UCR_id_96_Medical_tr_1913_1st_3474`, `403_UCR_id_101_Medical_tr_1875_1st_4187`, `410_UCR_id_108_Medical_tr_1875_1st_4187`, `469_UCR_id_167_Medical_tr_1875_1st_4187`, `481_UCR_id_179_Medical_tr_1900_1st_5684`, `484_UCR_id_182_Medical_tr_1875_1st_5759`, `486_UCR_id_184_Medical_tr_1875_1st_5607`, `512_UCR_id_210_HumanActivity_tr_1671_1st_2764`, `524_UCR_id_222_Medical_tr_1875_1st_5865`, `563_YAHOO_id_13_Synthetic_tr_500_1st_623`, `587_YAHOO_id_37_Synthetic_tr_500_1st_623`, `597_YAHOO_id_47_Synthetic_tr_500_1st_623`, `611_YAHOO_id_61_Synthetic_tr_500_1st_623`, `616_YAHOO_id_66_Synthetic_tr_500_1st_623`, `620_YAHOO_id_70_Synthetic_tr_500_1st_658`, `626_YAHOO_id_76_WebService_tr_500_1st_883`, `630_YAHOO_id_80_WebService_tr_500_1st_631`, `650_YAHOO_id_100_Synthetic_tr_500_1st_623`, `656_YAHOO_id_106_Synthetic_tr_500_1st_658`, `663_YAHOO_id_113_Synthetic_tr_500_1st_658`, `673_YAHOO_id_123_Synthetic_tr_500_1st_893`, `674_YAHOO_id_124_WebService_tr_500_1st_514`, `730_YAHOO_id_180_Synthetic_tr_500_1st_623`, `744_YAHOO_id_194_Synthetic_tr_500_1st_658`, `786_YAHOO_id_236_Synthetic_tr_500_1st_623`.
 
 **Runs:** the same as caas_v2_val, only the series differ.
 - **Conditions:** floor `clean-eo`; `stall5` and `stall10` (60 s); `late10`; `dup5`; the stall-duration sweep at 10 % with 15, 30 and 120 s stalls.
 - **Pipeline:** exactly-once, `drop`, 20x, R = 1.
 - **Detectors and scoring:** zscore and chronos-bolt-tiny under `none` and CAAS with A off and A on, decided by `--grid caas-v2`.
-- **Config:** written as `experiments/pifa/configs/caas_v2a_fresh.yaml` and committed before any run.
+- **Config:** `experiments/pifa/configs/caas_v2a_fresh.yaml`, committed before any run.
 - **Evaluation:** `experiments/pifa/caas_v2/caas_v2_eval.py --matrix caas_v2a_fresh --v2 K`, the same code that judged ADR-079.
 
 **Criterion** (ADR-079's, verbatim, with only the bracketed substitutions: the runs are the fresh ones, and v2 is A on, C off):
@@ -1403,12 +1403,12 @@ Costs of (A):
 > False alarms in every 2x2 cell reported, not judged. Otherwise v2 is reported as a negative result, switches kept, freeze goes ahead with v1.
 
 **How it is applied.**
-- **ADR-079's three confirmed readings carry over unchanged:**
+- **ADR-079's three confirmed readings carry over unchanged** (accepted):
   - "the validation runs" are the four conditions plus the sweep's 15, 30 and 120 s runs;
   - "the stall runs" are `stall5`, `stall10` and those three sweep runs;
   - the criterion is applied per window detector, and v2 enters only if all four parts hold for both zscore and chronos-bolt-tiny.
 - **The parenthetical "v1 = 0%"** is kept verbatim as ADR-079 wrote it. On Tuning, v1 actually flagged 30.6 % of short windows. Part (2) judges v2 only, so this changes nothing.
-- **No change of any kind after a result.**
+- **E** is summed over the 48 series. No change of any kind after a result.
 
 **If it fails:** the freeze goes ahead with v1 (ADR-083's fallback), and A is reported as a negative result too. Both switches stay, off.
 
@@ -1418,39 +1418,52 @@ Costs of (A):
 
 If it fails, ADR-083's window ablation returns to v1's components (C = 4) and to two scoring directories per window detector. Either way, the ADR-083 amendment is written after this result, by the architect's decision.
 
+**Amendment (architect, 2026-11-08, before any run).**
+- **48 fresh series, 16 per family,** not 24 picked proportionally (UCR 4, WSD 7, YAHOO 13). The 24-series pick (`dc83fbb`) is superseded and was never run.
+- **Accepted as drafted:** v2 = A alone, the three readings carried over, the criterion verbatim (including "v1 = 0%"), the one-off ADR-071 exception, and the three-family limit.
+- **Added:** the near-duplicate threat to validity (Limits, item 4).
+
 ### Options Considered
 
-#### Option 1: a fresh, pre-registered test of A alone on Eva-Full minus Eva (draft)
-**Pros:** the choice made after the Tuning result is tested on series it never saw; the series are disjoint from the full matrix's Eva series; the code and criterion are unchanged. **Cons:** the pool has three families, not Tuning's ten (limits); it uses benchmark series outside Tuning to decide a CAAS setting (the ADR-071 note below).
+#### Option 1: a fresh, pre-registered test of A alone on Eva-Full minus Eva (chosen)
+**Pros:** the choice made after the Tuning result is tested on series it never saw; the series are disjoint from the full matrix's Eva series; the code and criterion are unchanged. **Cons:** the pool has three families, not Tuning's ten; it uses benchmark series outside Tuning to decide a CAAS setting (the ADR-071 exception below).
 
 #### Option 2: adopt A alone from the Tuning cells
 **Rejected:** a setting read off the results that measured it (ADR-071's danger; ADR-082's precedent).
 
 #### Option 3: freeze with v1 now and drop A
-**Not chosen in this draft:** A's Tuning cells are a plausible lead, and the cost of a fresh test is about an hour and a half on this laptop. It remains the outcome if the fresh test fails.
+**Not chosen.** A's Tuning cells are a plausible lead, and a fresh test costs a few laptop hours. It remains the outcome if the fresh test fails.
 
 #### Option 4: re-test on the Tuning series
 **Rejected:** the choice was made on them.
 
 ### Consequences
 - **Easier:** A either enters the freeze on evidence it did not choose, or is recorded as a second negative result.
-- **Harder:** one more Stage 1 and scoring pass before the freeze. Measured on caas_v2_val: 9 pipeline runs at ~350 s each, 18 min of CPU scoring.
+- **Harder:** one more Stage 1 and scoring pass before the freeze.
+  - Stage 1: 9 pipeline runs, ~350 s each if, as so far, a run's time does not grow with its series.
+  - Scoring: about twice caas_v2_val's 18 min of CPU, for twice the readings.
 - **Limits:**
-  1. **Three families,** YAHOO dominating at 13 of 24. A pass shows A holds on UCR, WSD and YAHOO series it was not chosen on; it does not show it generalises beyond them.
-  2. **Fewer readings:** 84,996 against Tuning's 108,056, because several of these series are shorter. E counts will be smaller and part (4)'s sums easier to tie.
-  3. **The 120 s stalls** were already A's one weak condition on Tuning (zscore 7 -> 9). Part (4) fails if that repeats.
-- **ADR-071 note: the architect's decision, not the implementer's.** ADR-071 keeps CAAS choices on the Tuning split. This test decides a CAAS setting on Eva-Full minus Eva instead, because Tuning is exhausted for the question. No series of the curated Eva list, on which ADR-083's final claims are made once, is touched, so ADR-071's purpose (no evaluation series influences a setting used on it) holds. Its letter does not. If accepted, this ADR is a recorded exception to ADR-071 for this one test.
+  1. **Three families,** now balanced at 16 each. A pass shows A holds on UCR, WSD and YAHOO series it was not chosen on; it does not show it generalises beyond them.
+  2. **Different series lengths:** 215,012 points against the Tuning validation's 108,056 readings per run. E counts are not comparable across the two tests, only within each.
+  3. **The 120 s stalls** were A's one weak condition on Tuning (zscore 7 -> 9). Part (4) fails if that repeats.
+  4. **Near-duplicates (threat to validity, architect).**
+     - **Across the boundary:** Eva-Full minus Eva may hold near-duplicates of curated Eva series; YAHOO's synthetic series are alike.
+     - **Within the 48:** several UCR series share their training length and first anomaly, such as three at `tr_1913_1st_3474` and three at `tr_1875_1st_4187`. So the 48 are fewer independent series than their count.
+     - **Mitigation:** A has no tuned parameters (K and `cadence_max_cv` were fixed before any code). The test decides only whether A is on or off, so whatever it learns from a near-duplicate is one bit, not a fitted value.
+- **ADR-071 exception (accepted by the architect, one-off).** ADR-071 keeps CAAS choices on the Tuning split. This test decides a CAAS setting on Eva-Full minus Eva instead, because Tuning is exhausted for the question. No series of the curated Eva list, on which ADR-083's final claims are made once, is touched, so ADR-071's purpose holds; its letter does not, for this one test.
 
 ### Validation plan
 - `configs/caas_v2a_fresh.yaml` committed before any run, with this criterion verbatim in its header.
-- Stage 1 on this laptop, then scoring (CPU fp32), then calibration on its own reference.
+- Stage 1 on this laptop, with every run checked: observations == sends, 0 restores. Then the Docker stack stopped (volumes kept).
+- Scoring (CPU fp32), then calibration on its own reference.
 - `caas_v2_eval.py --matrix caas_v2a_fresh --v2 K`, plus `analyze.py --grid caas-v2` as a cross-check of every cell.
 - The result in `docs/PROGRESS.md` section 0: ENTERS FREEZE or NEGATIVE RESULT, with the per-part table.
 
 ### Action Items
-1. [ ] Commit this ADR as Proposed.
-2. [ ] Architect review: v2 = A alone, the fresh series and their three-family limit, the carried-over readings, and the ADR-071 exception.
+1. [x] Commit this ADR as Proposed (`afae6a7`).
+2. [x] Architect review: Accepted (amended 2026-11-08), with 48 balanced series and the near-duplicate threat, before any run.
 3. [ ] `caas_v2a_fresh.yaml` committed before any run; Stage 1, scoring, calibration; the criterion applied mechanically; the result in PROGRESS.
 4. [ ] Then ADR-083 amended for the outcome (window ablation and scoring directories); if A passes, one commit turning `expected_from_cadence` on by default before the freeze.
+
 ---
 *Living log. Supersede, don't rewrite.*
