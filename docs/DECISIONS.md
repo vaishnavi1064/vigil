@@ -695,7 +695,7 @@ Flag a slide-grid window that should have fired by the watermark but did not.
 **How it is applied.**
 - **E** = pipeline-induced false alarms + pipeline-induced missed anomalies (METRICS.md section 4), summed over the 24 series.
 - **`faults.parquet`** is read only by the evaluation, never by CAAS (ADR-081's leakage rule).
-- **Three readings by the implementer, for the architect to confirm before any validation run:**
+- **Three readings, proposed by the implementer and CONFIRMED by the architect on 2026-11-08, before any validation run:**
   - "the validation runs" are the four conditions plus the sweep's 15, 30 and 120 s runs;
   - "the stall runs" are `stall5`, `stall10` and those three sweep runs;
   - the criterion is applied to each window detector separately, and v2 enters the freeze only if all four parts hold for both zscore and chronos-bolt-tiny.
@@ -1282,6 +1282,11 @@ Costs of (A):
 - Stage 2 tasks: 28 -> 30 (cartesian product 33 -> 36);
 - chronos-bolt-tiny: 11.4 M -> 13.3 M units, and 2.7-43 h -> 3.1-51 h of model time;
 - scores on disk: ~4.6 -> ~4.8 GB.
+
+**Amendment (architect, 2026-11-08, before any Eva data).** Where the Eva run runs:
+- **Stage 1 on this laptop,** overnight; ~3.1 h by section 4, or ~12.3 h under the batch fallback.
+- **Stage 2 on Explorer** under SLURM, as in the pilot (ADR-078).
+- **The Apptainer spike is dropped.** It is not needed for either stage.
 
 ### Options Considered
 

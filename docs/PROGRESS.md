@@ -454,6 +454,7 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
+| 2026-11-08 | `d8e765f` | **ADR-079 accepted (amended 2026-11-08), before any code.** CAAS v2 A (cadence-based completeness) drives only the wait and component 3's update gate; `w_missing` keeps v1's completeness, so A never raises tau, because that is how P2 cost a true anomaly (ADR-081). C becomes `late_penalty_only_incomplete`. K = 120, `cadence_max_cv` = 0.1; both switches off by default; label letters K and L. A pre-registered criterion for v2 entering the freeze, with the Tuning validation runs fixed. ADR-083's counts follow: 11 window-CAAS scoring directories, 30 Stage-2 tasks, 3.1-51 h of chronos model time. The architect then confirmed the criterion's three readings, and placed the Eva run's Stage 1 on this laptop and Stage 2 on Explorer, with the Apptainer spike dropped (ADR-083 amendment). |
 | 2026-11-08 | `34d4830` | **ADR-083 accepted (amended 2026-11-08)**, before any Eva data. Accepted as drafted: delivery modes, RAW cut, families, cost section. Changed: **option A**, so CAAS v2 A + C (ADR-079) is built before the freeze; the window CAAS ablation is all-on against each single component off (P, A, S, v2-A, v2-C) plus all-off (C = 6), point ablation unchanged (C = 7); the Task 2 coefficient fix is **deferred**, v1 kept and reported as a limitation. The equivalence check (B-12) stays before the freeze; a non-blocking note asks why chronos `reader-windows` is ~15x slower per unit. |
 | 2026-11-08 | `5690306` | **Work-log rows for `ab784a1` to `cf5878b`** (2026-11-05 to 07), which had none. |
 | 2026-11-08 | `a214f73`, `deb0587` | **ADR-083 (Proposed): MATRIX v2.** 60 Eva series; 9 primary conditions against a `clean-eo` floor (dup1/5/10, late5/10, stall5/10 under exactly-once; crash-alo, clean-alo at-least-once) and a late10 block under rescore and buffer; zscore, zscore-point, chronos-bolt-tiny; mitigations by input level (three that equal `none` for a point detector cut); R = 2. Every Holm family stated and at C <= 10 once three analysis changes are built. Cost: 34 Stage-1 runs, ~3.1 h (fallback ~12.3 h); chronos 2.7-43 h CPU model time; ~5 GB disk. A build list for the code freeze. Design only: no run, no scoring. |
@@ -663,7 +664,7 @@ ADRs live in `docs/DECISIONS.md`. Design-phase ADR-001..008 predate this build.
 | 076 | A run's topics are created empty and proven so, kept when it fails; post-run probes outlast a lost broker; completeness is two-sided | PIFA 11 |
 | 077 | A recorded crash's replay span is applied in event time, per channel; windows by the job's firing watermark (amended: stopped channels excluded) | PIFA 11 |
 | 078 | Stage 2 runs on Explorer from a pushed archive, one ssh session per step; the pilot's foundation-model scores are CPU fp32 | PIFA 11 |
-| 079 | CAAS v2: cadence-based expected count (A) and late penalty only while incomplete (C) -- **Proposed**, nothing built | PIFA (Proposed) |
+| 079 | CAAS v2: cadence-based completeness for the wait and the update gate, never the threshold (A); late penalty only while incomplete (C) | PIFA (accepted, amended) |
 | 080 | Continue after the pilot's NO-GO: N = 60 curated Eva series, C <= 10 per Holm family, R = 2, the RQ1 / RQ4 rules, a throughput gate, Eva once | PIFA (accepted, amended) |
 | 081 | Point-level CAAS: provisional-then-settle (P1), trailing cadence completeness (P2), event-order protection (P3); `point-reorder` baseline | PIFA (accepted, amended) |
 | 082 | Point-level CAAS default is P1 + P3; P2 off after its dev failure | PIFA (accepted, amended) |
@@ -692,12 +693,13 @@ and verified (section 0 has the evidence); everything else is PLANNED, not built
    - **Not built or run:** the build list (ADR-083 section 5), the freeze, the equivalence check
      (B-12), the throughput gate (`gate60.yaml`, `d1936ac`, drafted only), `full.yaml`, and the
      Eva run.
-   - The Apptainer spike is PLANNED.
-4. **(d) NEXT: build-list item 1, CAAS v2 A + C (ADR-079)** -- PLANNED.
-   - First accept ADR-079, after a review of its text against point-level CAAS and ADR-083's
-     one-off ablation.
-   - Then implement A and C behind switches, with tests, and run its Tuning ablation and stall
-     sweep.
+   - **Where the Eva run runs** (ADR-083 amendment): Stage 1 on this laptop, overnight, ~3 h;
+     Stage 2 on Explorer under SLURM, as in the pilot. The Apptainer spike is dropped.
+4. **(d) NEXT: build-list item 1, CAAS v2 A + C (ADR-079)** -- ADR-079 **accepted** (amended,
+   `d8e765f`), with the criterion's three readings confirmed. The build is PLANNED.
+   - Implement A and C behind switches, both off by default, with tests (ADR-079 item 3).
+   - Then write the validation config and run it on Tuning, and apply the pre-registered
+     criterion: v2 enters the freeze, or it is reported as a negative result (item 4).
    - The Task 2 coefficient fix is **DEFERRED** (ADR-083): the v1 coefficients are kept and the
      mismatch is reported as a limitation.
    - A CALM-style buffer and organic backpressure stay PLANNED; neither is on ADR-083's
