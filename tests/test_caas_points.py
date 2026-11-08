@@ -141,7 +141,7 @@ def test_trailing_completeness_drops_after_a_stall_and_raises_the_threshold():
     # The same score is judged against tau before the gap and tau * 1.2 after it.
     from vigil.caas.points import point_threshold
 
-    on = CAASConfig()
+    on = CAASConfig(point_trailing=True)
     assert point_threshold(TAU, settle[250], on) == TAU
     assert point_threshold(TAU, settle[350], on) == pytest.approx(TAU * 1.2)
     assert point_threshold(TAU, settle[350], CAASConfig(point_trailing=False)) == TAU
@@ -155,7 +155,7 @@ def test_a_score_between_tau_and_the_raised_threshold_alerts_only_without_p2():
         if r["start_ms"] == 350_000 and r["kind"] == "arrive":
             r["score"] = 0.0
     assert 350 in events_by_second(rows, point_trailing=False)
-    assert 350 not in events_by_second(rows)
+    assert 350 not in events_by_second(rows, point_trailing=True)
 
 
 def test_the_cadence_is_learned_from_delivered_event_times_only():
@@ -236,7 +236,8 @@ def test_window_level_caas_keeps_its_scoring_directory_and_points_get_their_own(
     caas = build_mitigation("caas", {})
     assert caas.scoring_params_for(InputLevel.AGGREGATE) == CAASConfig().scoring_params()
     assert caas.scoring_params_for(InputLevel.RAW) == CAASConfig().point_scoring_params()
-    assert CAASConfig().point_label == "caas-pt-PTS"
+    assert CAASConfig().point_label == "caas-pt-PS"
+    assert CAASConfig(point_trailing=True).point_label == "caas-pt-PTS"
 
 
 # -- leakage: the point path reads the delivered stream and nothing else ----------------
@@ -296,3 +297,11 @@ def test_the_point_path_never_opens_labels_or_fault_ground_truth(tmp_path, monke
     assert kinds == {"arrive", "settle"}
     meta = json.loads((caas_dirs[0] / "mitigation.json").read_text(encoding="utf-8"))
     assert meta["level"] == "raw" and meta["scoring_params"] == CAASConfig().point_scoring_params()
+
+
+def test_the_point_default_is_p1_and_p3_with_p2_off():
+    # ADR-082: P2 cost a true anomaly after stalls in its dev evaluation; it stays a switch.
+    config = CAASConfig()
+    assert config.point_provisional and config.point_protect and not config.point_trailing
+    # P2 is a decision setting, so turning it back on reuses the same scoring run.
+    assert CAASConfig(point_trailing=True).point_scoring_params() == config.point_scoring_params()

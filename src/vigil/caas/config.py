@@ -35,7 +35,9 @@ class CAASConfig:
     # path, and the window settings above never enter this one except `horizon_ms`, `kappa`
     # and `w_missing`, which mean the same thing in both.
     point_provisional: bool = True  # P1: provisional at arrival, settled in event order
-    point_trailing: bool = True  # P2: threshold raised by trailing cadence completeness
+    # P2: threshold raised by trailing cadence completeness. Off by default since its dev
+    # evaluation, where it cost a true anomaly after stalls (ADR-082); kept for the ablation.
+    point_trailing: bool = False
     point_protect: bool = True  # P3: copies never fold; folding only at settle, in event order
     # W expected readings in the trailing span: the point z-score's effective memory,
     # 1 / (1 - 0.995) updates, because a missing reading biases the reference that long.

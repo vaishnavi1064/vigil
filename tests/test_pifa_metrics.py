@@ -353,12 +353,12 @@ def test_the_analysis_decides_point_level_caas_and_reports_it_under_its_own_labe
     out = tmp_path / "results"
     analyze(runs, scores, out, floor="floor")
     by_cell = {(r["condition"], r["mitigation"]): r for r in _table(out / "per_series.csv")}
-    caas = by_cell[("dup", "caas-pt-PTS")]
+    caas = by_cell[("dup", "caas-pt-PS")]
     assert caas["status"] == OK
     assert caas["pipeline_false_alarms"] == "0"
     assert caas["retractions"] == "1" and caas["unsettled"] == "0"
     assert by_cell[("dup", "none")]["pipeline_false_alarms"] == "1"
-    assert {r["mitigation"] for r in _table(out / "effect.csv")} == {"none", "caas-pt-PTS"}
+    assert {r["mitigation"] for r in _table(out / "effect.csv")} == {"none", "caas-pt-PS"}
 
 
 def test_point_rows_scored_before_point_level_caas_are_refused_not_decided(tmp_path):
