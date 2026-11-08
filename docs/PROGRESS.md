@@ -542,6 +542,10 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
+| 2026-11-08 | `b51b49e` | **ADR-079's evaluation script in the repo** (`experiments/pifa/caas_v2/caas_v2_eval.py`, with `--matrix` and `--v2` for ADR-084). Re-run on caas_v2_val: every number identical to the scratchpad original. |
+| 2026-11-08 | `5d7ca2c` | **CAAS v2 Tuning validation: NEGATIVE RESULT** under ADR-079's rule, per window detector. Passed: (1) 0 extra incomplete windows on the reference; (2) 97.9 % of stall-shortened windows flagged; (3) 0 anomalies added to the misses. Failed: (4), zscore worse on stall10, late10 and stall10-120s, chronos-bolt-tiny on stall10-120s. Reported, not judged: C alone raised E; A alone was lower or equal everywhere except zscore stall10-120s (7 -> 9). v2 stays off, and the freeze goes ahead with v1. |
+| 2026-11-08 | `45525bc` | **CAAS v2 validation config, committed before any run**: 24 Tuning series; clean-eo, stall5, stall10, late10, dup5 and a 15/30/120 s stall sweep; exactly-once, `drop`, 20x, R = 1; zscore and chronos-bolt-tiny; plan 9 pipeline runs. Stage 1 at this commit: 9 of 9 runs at 349-351 s, 0 restores; scoring CPU fp32 in 18.4 min. |
+| 2026-11-08 | `cacb564` | **CAAS v2 built** (ADR-079 item 3), both switches off by default. A's cadence completeness drives only the wait and the update gate, never the threshold; C limits the late term to incomplete versions; labels K and L. 11 new tests fail on the old code. A golden file and a re-score of three pilot runs (30 files, 32,430 rows) show v1 reproduced exactly. Full suite with Docker: 1,057 passed. |
 | 2026-11-08 | `d8e765f` | **ADR-079 accepted (amended 2026-11-08), before any code.** CAAS v2 A (cadence-based completeness) drives only the wait and component 3's update gate; `w_missing` keeps v1's completeness, so A never raises tau, because that is how P2 cost a true anomaly (ADR-081). C becomes `late_penalty_only_incomplete`. K = 120, `cadence_max_cv` = 0.1; both switches off by default; label letters K and L. A pre-registered criterion for v2 entering the freeze, with the Tuning validation runs fixed. ADR-083's counts follow: 11 window-CAAS scoring directories, 30 Stage-2 tasks, 3.1-51 h of chronos model time. The architect then confirmed the criterion's three readings, and placed the Eva run's Stage 1 on this laptop and Stage 2 on Explorer, with the Apptainer spike dropped (ADR-083 amendment). |
 | 2026-11-08 | `34d4830` | **ADR-083 accepted (amended 2026-11-08)**, before any Eva data. Accepted as drafted: delivery modes, RAW cut, families, cost section. Changed: **option A**, so CAAS v2 A + C (ADR-079) is built before the freeze; the window CAAS ablation is all-on against each single component off (P, A, S, v2-A, v2-C) plus all-off (C = 6), point ablation unchanged (C = 7); the Task 2 coefficient fix is **deferred**, v1 kept and reported as a limitation. The equivalence check (B-12) stays before the freeze; a non-blocking note asks why chronos `reader-windows` is ~15x slower per unit. |
 | 2026-11-08 | `5690306` | **Work-log rows for `ab784a1` to `cf5878b`** (2026-11-05 to 07), which had none. |
@@ -783,11 +787,13 @@ and verified (section 0 has the evidence); everything else is PLANNED, not built
      Eva run.
    - **Where the Eva run runs** (ADR-083 amendment): Stage 1 on this laptop, overnight, ~3 h;
      Stage 2 on Explorer under SLURM, as in the pilot. The Apptainer spike is dropped.
-4. **(d) NEXT: build-list item 1, CAAS v2 A + C (ADR-079)** -- ADR-079 **accepted** (amended,
-   `d8e765f`), with the criterion's three readings confirmed. The build is PLANNED.
-   - Implement A and C behind switches, both off by default, with tests (ADR-079 item 3).
-   - Then write the validation config and run it on Tuning, and apply the pre-registered
-     criterion: v2 enters the freeze, or it is reported as a negative result (item 4).
+4. **(d) CAAS v2 A + C (ADR-079)** -- **DONE: NEGATIVE RESULT.** Accepted (`d8e765f`), built
+   (`cacb564`) and validated on Tuning (config `45525bc`, result `5d7ca2c`). Part (4) of the
+   criterion failed for both window detectors, so v2 stays off (switches kept) and the freeze
+   goes ahead with v1.
+   - **NEXT, PLANNED: ADR-084, A alone.** A was chosen after the Tuning result, so it gets a
+     fresh pre-registered test on 24 series from Eva-Full minus Eva. Nothing is run until
+     ADR-084 is accepted.
    - The Task 2 coefficient fix is **DEFERRED** (ADR-083): the v1 coefficients are kept and the
      mismatch is reported as a limitation.
    - A CALM-style buffer and organic backpressure stay PLANNED; neither is on ADR-083's

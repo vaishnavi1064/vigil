@@ -713,20 +713,20 @@ Flag a slide-grid window that should have fired by the watermark but did not.
 ### Action Items
 1. [x] Commit this ADR as Proposed (`ef3aeaf`).
 2. [x] Accepted (amended 2026-11-08) under ADR-083's option A, before any code. This replaces "pilot go/no-go": the pilot was NO-GO, and ADR-080 decided to continue.
-3. [ ] Implement A and C behind switches, both off by default, with:
+3. [x] Implement A and C behind switches, both off by default (`cacb564`), with:
    - both completeness values on scored rows;
    - A in the scoring settings when protection is on;
    - the K and L label letters;
    - unit tests, each failing on today's code where it changes behaviour;
    - the full suite.
-4. [ ] Validation:
+4. [x] Validation: **NEGATIVE RESULT** (`5d7ca2c`; config `45525bc`, evaluation `b51b49e`). Parts (1)-(3) passed for both window detectors; part (4) failed for both. Checklist:
    - the config committed before any run;
    - Stage 1 on Tuning, then scoring and calibration;
    - the criterion applied mechanically;
    - the result in `docs/PROGRESS.md`.
 5. [x] Task 2 coefficient corrections: **deferred** by ADR-083. v1's coefficients are kept, and the mismatch is reported as a limitation.
 6. [ ] Revisit Option 2 (B) after item 4. It is outside ADR-083's freeze.
-7. [ ] Only if v2 enters the freeze: one commit that turns both v2 switches on by default, before the freeze.
+7. [ ] Only if v2 enters the freeze: one commit that turns both v2 switches on by default, before the freeze. **Not done:** v2 did not enter the freeze (item 4).
 
 ## ADR-081 - Point-level CAAS: provisional-then-settle, trailing cadence completeness, event-order protection
 
