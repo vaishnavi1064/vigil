@@ -241,43 +241,12 @@ re-scored`) instead of reporting them n/a. Before `run_matrix.py analyze` is re-
 pilot, those directories must be re-scored or excluded. The committed pilot CSVs (`a387c78`) are
 unaffected.
 
-### Resume here (2026-11-08): ADR-080 accepted, follow-ups part done
+### ADR-080 (2026-11-08): accepted, follow-ups done
 
-Stopped by the architect mid-prompt. No push; no containers running; tree clean apart from the
-untracked pilot PNGs.
-
-**Done and committed (VERIFIED):**
-- `dd8c909`: ADR-080 (Proposed). It holds the power calculation: 10,000 sims per cell of the exact
-  `effect.csv` decision. It proposes N = 60 curated TSB-AD-U-Eva series, C <= 10 conditions per
-  Holm family, and R = 2. Written before any full-matrix data; no runs or scoring were done for it.
-- `6bb7da7`: ADR-080 **Accepted (amended 2026-11-07)**, with two additions:
-  - a throughput gate: a clean 60-series smoke at 20x, or Stage 1 falls back to batches of 15,
-    each with its own reference and floor;
-  - "Eva once": a run is redone only for an infrastructure failure, never for a result.
-
-  ADR-080 action items 1-2 are ticked.
-- `9944743`: `paired()` now picks the default CAAS of the detector's own level, so point-level
-  CAAS (`caas-pt-PS`) gets paired rows.
-  - The new test fails on the old code: no zscore-point rows, and a window-level sensitivity
-    variant was taken for the default.
-  - The equivalence test's placeholder detector `"z"` became `"zscore"`.
-  - Suite without integration tests: 964 passed, 81 deselected. Integration tests were not
-    run; neither changed test file is integration-marked.
-
-**Left from the ADR-080 prompt (PLANNED, not done):**
-1. (a), remainder: re-run the bcheck2 analysis into the scratchpad and show that `paired.csv` is
-   non-empty.
-2. (b): commit `power.py`, `repeats_rq4.py` and `eva_pool.py` under `experiments/pifa/power/`,
-   with a README naming inputs, seeds and expected output.
-   - **They exist only in the session scratchpad**,
-     `C:\Users\chaug\AppData\Local\Temp\claude\f04a14496ce7501b\fb602559-ee5a-43cf-bde9-c6b3619b80e3\scratchpad\power\`,
-     with `power.out` and `repeats_rq4.out`. Copy them first: the scratchpad is not kept.
-   - `power.py` needs the scratch re-analyses of bcheck and bcheck2 beside it, from
-     `analyze.py --runs ... --scores ... --out <dir>/bcheck` and `<dir>/bcheck2`.
-3. (c): tick ADR-082 action items 3-4 (`b40a197`, `cf5878b`), and ADR-080 items 4 (`9944743`)
-   and 5 (once (b) is committed).
-4. (d): record ADR-080 accepted in sections 2, 4 and 5 of this file, with the next step:
-   the MATRIX v2 ADR.
+**DONE.** ADR-080 accepted with the throughput gate and "Eva once" (`6bb7da7`); `paired()`
+includes point-level CAAS (`9944743`); power scripts in `experiments/pifa/power/` (`1e5923c`,
+re-run byte-identical); ADR action items ticked (`609f17c`). Next: the MATRIX v2 ADR
+(section 5 (c)).
 
 ### Open, not started
 
@@ -485,6 +454,11 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
+| 2026-11-08 | `609f17c` | **ADR action items ticked.** ADR-082 items 3-4 (`b40a197`, `cf5878b`); ADR-080 items 4 (`9944743`) and 5 (`1e5923c`). ADR-080 items 3 (MATRIX v2) and 6 (throughput gate) stay open. |
+| 2026-11-08 | `1e5923c` | **ADR-080 power scripts in the repo**, `experiments/pifa/power/` (`power.py`, `repeats_rq4.py`, `eva_pool.py`, their `.out` files, a README, and the bcheck / bcheck2 re-analyses they read, 127 KB). Re-run from a clean `--reanalyse`: `power.out`, `repeats_rq4.out` and both `per_series.csv` byte-identical to the scratchpad originals; `eva_pool.out` reproduces Tuning 24 / Eva 159 / Eva-Full 332. |
+| 2026-11-07 | `9944743`, `8649132` | **`paired()` compares each detector with the default CAAS of its own level**, so point-level CAAS (`caas-pt-PS`) gets paired rows; before, the `caas-PAS` prefix match gave RAW detectors none and could take a window-level sensitivity variant for the default. The new test fails on the old code for both reasons; suite without integration tests 964 passed (neither changed test is integration-marked). bcheck2's re-analysed `paired.csv` now has its 6 `caas-pt-PS` rows. `8649132`: the resume note for the stop that night. |
+| 2026-11-07 | `6bb7da7` | **ADR-080 accepted** (amended 2026-11-07): N = 60, C <= 10, R = 2, curated TSB-AD-U-Eva, stratified allocation, RQ4 `ci_high < 0` kept; added a throughput gate (clean 60-series smoke at 20x, else batches of 15 with their own reference and floor) and "Eva once" (redo only for an infrastructure failure, never for a result). |
+| 2026-11-07 | `dd8c909` | **ADR-080 (Proposed): continue after NO-GO.** The pilot's NO-GO was fixed by prevalence: at N = 10, C = 5 a condition passes only if at least 8 of 10 series show excess. A 10,000-sim power calculation of the exact `effect.csv` decision puts every observed effect except zscore late10 above 0.8 at N = 60, C <= 10. No runs or scoring. |
 | 2026-11-04 | `77eefe7` | **B-check config, committed before any run.** `configs/bcheck.yaml`: late10 and stall10 on the pilot's u10, at-least-once, `drop`, 20x, one repeat, zscore and zscore-point under `none`, with the BUILD / FUTURE-WORK rule for point-level CAAS in its header. Result: **BUILD** (late10 16 vs 3, stall10 4 vs 4; section 0). |
 | 2026-11-04 | `117a401` | **Window-level CAAS refuses point rows; point-level CAAS cells reported as n/a.** `decide()` raises when none of its rows is a window kind, and the analysis reports RAW x caas cells as `n/a: point-level CAAS not implemented`, outside the paired, floor, Pareto and cost tables. Five new tests; full suite 1031 passed. |
 | 2026-11-04 | `a387c78` | **Pilot verdict recorded: NO-GO** under the rule set before viewing. No condition REAL for any detector (lowest p_holm 0.161, zscore-point dup5); pilot CSVs committed, PNGs not. Found on the way: zscore-point under caas-PAS raised no alerts in any condition. |
@@ -676,21 +650,30 @@ ADRs live in `docs/DECISIONS.md`. Design-phase ADR-001..008 predate this build.
 | 077 | A recorded crash's replay span is applied in event time, per channel; windows by the job's firing watermark (amended: stopped channels excluded) | PIFA 11 |
 | 078 | Stage 2 runs on Explorer from a pushed archive, one ssh session per step; the pilot's foundation-model scores are CPU fp32 | PIFA 11 |
 | 079 | CAAS v2: cadence-based expected count (A) and late penalty only while incomplete (C) -- **Proposed**, nothing built | PIFA (Proposed) |
+| 080 | Continue after the pilot's NO-GO: N = 60 curated Eva series, C <= 10 per Holm family, R = 2, the RQ1 / RQ4 rules, a throughput gate, Eva once | PIFA (accepted, amended) |
+| 081 | Point-level CAAS: provisional-then-settle (P1), trailing cadence completeness (P2), event-order protection (P3); `point-reorder` baseline | PIFA (accepted, amended) |
+| 082 | Point-level CAAS default is P1 + P3; P2 off after its dev failure | PIFA (accepted, amended) |
 
 ---
 
 ## 5. Next up
 
-The current PIFA plan, in the architect's order (2026-11-04). **Every item is PLANNED: none of
-it is built or run.**
+The current PIFA plan, in the architect's order (2026-11-04). Items marked **DONE** are built
+and verified (section 0 has the evidence); everything else is PLANNED, not built or run.
 
-1. **(a) Point-level CAAS** -- PLANNED. A design ADR (Proposed) with a pre-registered dev
-   criterion, then the build: each component behind its own switch, tests, a `point-reorder`
-   baseline, and a dev evaluation on Tuning only.
-2. **(b) ADR-080, "why we continue after NO-GO"** -- PLANNED. A power calculation, a new
-   pre-registered rule, R = 2 repeats, more series.
-3. **(c) MATRIX v2 and `full.yaml`; an Apptainer spike; the equivalence check (B-12)** --
-   PLANNED.
+1. **(a) Point-level CAAS** -- **DONE.** ADR-081 built (`c780a8a`); its dev evaluation was
+   DOES-NOT-EARN (`07dce47`, P2 cost a true anomaly). ADR-082 made P1 + P3 the default
+   (`b40a197`), which EARNS on 14 fresh Tuning series (`cf5878b`). Stall gaps for point
+   detectors stay open; nothing is evaluated on Eva.
+2. **(b) ADR-080, "why we continue after NO-GO"** -- **DONE.** Accepted (`6bb7da7`): N = 60
+   curated TSB-AD-U-Eva series, C <= 10 per Holm family, R = 2, the RQ1 / RQ4 rules, a
+   throughput gate and "Eva once". Power scripts in `experiments/pifa/power/` (`1e5923c`);
+   `paired()` covers point-level CAAS (`9944743`).
+3. **(c) NEXT: the MATRIX v2 ADR** -- PLANNED. Faults x rates x detectors x mitigations with
+   C <= 10 per (detector, mitigation) family (or ADR-080's calculation re-run for its C); the
+   60 Eva series listed by the stratified, seeded rule before any run. Then the throughput
+   gate's 60-series smoke, then `full.yaml`. Also in (c), PLANNED: an Apptainer spike and the
+   equivalence check (B-12).
 4. **(d) CAAS v2 A + C (ADR-079, Proposed); an ADR for the Task 2 coefficient fix; a CALM-style
    buffer; organic backpressure** -- PLANNED.
 5. **(e) Small fixes** -- PLANNED. Make the `confluent_kafka` import lazy (Stage 2 imports it
