@@ -182,11 +182,72 @@ defaults only, nothing changed after the result.
 - Run time: scoring 2.4 to 5.7 s per mitigation per run set; the in-memory evaluation 113 s.
   Script and output in the session scratchpad, not in the repository.
 
+### Point-level CAAS P1 + P3 on fresh series (ADR-082, 2026-11-07): EARNS
+
+Everything in this subsection is **VERIFIED** (command output on this machine). Tuning only,
+defaults only, nothing changed after the result.
+
+- **Decided.** ADR-082 (`9ab4da3`), accepted by the architect with a "no effect to remove" rule
+  added to its criterion before any run (`1f2bafd`): point-level CAAS defaults to P1 + P3,
+  `point_trailing` (P2) off and kept as a switch, reported as a negative result. Stall gaps for
+  point detectors stay **open**; a "hold, don't raise" P2 is future work, not built.
+- **Exploratory, not evidence** (in ADR-082): P1 + P3 read from ADR-081's caas scores on the dev
+  runs, after the dev result: late10 0, stall10 4, dup5-eo 0 errors, no added miss.
+- **Code** `b40a197`: the default changed, tests updated, one test pins it. **Full suite with
+  the Docker stack up, integration tests included: 1044 passed, 0 failed, 0 skipped**
+  (12 min 8 s).
+- **Config** `experiments/pifa/configs/bcheck2.yaml`, committed as `db92b53` before any run: the
+  14 Tuning series that pass the pilot's selection rule and are not in the pilot (listed in
+  ADR-082), 6,000 points, 1 s; late10, stall10, dup5 (5 % re-sent, gap 0-20 s); at-least-once,
+  `drop`, 20x, seed 20261011, one repeat.
+- **Stage 1** at `db92b53` into `runs/bcheck2/`: `reference-f2a8d06789-r0` 347 s, late10 344 s,
+  stall10 343 s, dup5 343 s; 0 restores, job RUNNING at the end, 55,182 observations (57,941
+  with dup5's 2,759 re-sends, all flagged). `git_dirty: true` again from the untracked pilot
+  PNGs; the tracked tree was clean.
+- **Scored** zscore-point under `none`, `point-reorder` and `caas` (`caas-pt-PS`) into
+  `scores/bcheck2/` (19 s); calibrated on its own reference (14 thresholds, all `train_span`).
+- **Results**, summed over 14 series; columns as in the ADR-081 table above. The reference
+  detects 17 labelled anomalies under each mitigation.
+
+  | run | mitigation | FA | M | E | recovered | ttc (s) | lag (s) | P / C / R / S / U |
+  |---|---|---|---|---|---|---|---|---|
+  | late10 | none | 26 | 0 | 26 | 0 | 83.0 | 0.0 | - |
+  | late10 | point-reorder | 6 | 0 | 6 | 0 | 121.2 | 38.0 | - |
+  | late10 | caas P1+P3 | 6 | 0 | 6 | 0 | 121.2 | 38.0 | 1961 / 604 / 1348 / 106 / 9 |
+  | stall10 | none | 15 | 0 | 15 | 0 | 85.8 | 0.0 | - |
+  | stall10 | point-reorder | 15 | 0 | 15 | 0 | 122.2 | 38.0 | - |
+  | stall10 | caas P1+P3 | 15 | 0 | 15 | 0 | 122.2 | 38.0 | 1835 / 616 / 1210 / 62 / 9 |
+  | dup5 | none | 26 | 0 | 26 | 0 | 85.8 | 0.0 | - |
+  | dup5 | point-reorder | 21 | 0 | 21 | 0 | 123.9 | 38.0 | - |
+  | dup5 | caas P1+P3 | 0 | 0 | 0 | 0 | 123.9 | 38.0 | 1994 / 600 / 1385 / 100 / 9 |
+
+- **Criterion (ADR-082, as amended), applied mechanically:** no condition had E(none) = 0, so no
+  part was set aside. (1) late10 6 < 26 and dup5 0 < 26, **met**. (2) dup5 0 < 21
+  (`point-reorder`), **met**. (3) pipeline-missed anomalies under caas and not under `none`,
+  summed over the three conditions: 0, **met**. **Verdict: EARNS.**
+- **Facts that qualify it.** On late10, caas and `point-reorder` leave the same 6 false alarms:
+  P1 confirms on the same event-order scores, so on late data caas's gain over `none` here is
+  reordering's. Its gain over `point-reorder` is on dup5 (21 to 0), which is P3. stall10 is
+  unchanged by all three (15), as ADR-082 expected. Every confirmed alert waits a median 38.0 s
+  past its event time, and time to a confirmed alert rises from 83-86 s to 121-124 s. One
+  repeat, 14 series, Tuning only.
+- Evaluation computed in memory with the repo's analysis functions (96 s); script and output in
+  the session scratchpad.
+
+**Known hazard: the pilot's old point-CAAS score directories now raise in the analysis.**
+`scores/pilot/*/zscore-point/caas-4172e3b1/` were scored before point-level CAAS existed; since
+`c780a8a` the analysis refuses such rows (`point rows without arrive/settle versions ... must be
+re-scored`) instead of reporting them n/a. Before `run_matrix.py analyze` is re-run on the
+pilot, those directories must be re-scored or excluded. The committed pilot CSVs (`a387c78`) are
+unaffected.
+
 ### Open, not started
 
 The equivalence check (B-12); `full.yaml` and `multisensor.yaml` (neither exists); ADR-079
-(Proposed); the confluent-kafka bug. **Point-level CAAS is built (`c780a8a`) and did not meet
-its pre-registered dev criterion (above); what follows from that is the architect's call.**
+(Proposed); the confluent-kafka bug. **Point-level CAAS: P1 + P3 is the default and EARNS on
+fresh Tuning series (above); stall gaps for point detectors are open; P2 is a negative result;
+nothing has been evaluated on Eva.** The pilot's old point-CAAS directories need re-scoring or
+excluding before its analysis is re-run (above).
 
 ### Superseded: the 2026-10-13 pause, kept for the record
 
