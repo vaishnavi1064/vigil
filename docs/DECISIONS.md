@@ -886,5 +886,167 @@ Columns as in `docs/PROGRESS.md` section 0: FA / M pipeline false alarms / misse
 3. [ ] Change the default, update tests, full suite with integration tests.
 4. [ ] `bcheck2.yaml` committed before any run; Stage 1, scoring, calibration; criterion applied; result in `docs/PROGRESS.md` section 0.
 
+## ADR-080 - Why we continue after the pilot's NO-GO: power, sample size, and the full-matrix rule
+
+**Status:** Proposed
+**Date:** 2026-11-07
+**Deciders:** the architect (Vaishnavi Chaughule). Drafted by the implementer at the architect's direction, for review.
+**Scope:** whether the full matrix runs after the pilot's NO-GO, and if so on which split, how many series (N), how many repeats (R), the family size (C) the sample size is planned for, and the pre-registered rule for RQ1 and RQ4. The matrix itself (faults x rates x detectors x mitigations) is left to the MATRIX v2 ADR.
+**Number:** reserved for this question by `docs/PROGRESS.md` section 5 (b) since `be661e7`; written after ADR-081 and ADR-082, so it sits after them in the log.
+
+> **Written before any full-matrix data exists.** No pipeline run and no scoring was done for this ADR. The power calculation reads the committed pilot tables (`a387c78`) and re-analyses the B-check and bcheck2 runs and scores already on disk with the repo's own `analyze.py`, into the session scratchpad; the per-series totals reproduce the recorded ones (bcheck 16 / 3 and 4 / 4; bcheck2 26 / 15 / 26). Nothing under "Decision" is built or run.
+
+### Context (measured, with commits)
+
+- **Pilot verdict NO-GO** (`a387c78`), under the rule fixed on 2026-11-03 before viewing: per detector, under `none`, a condition is REAL if `excess_over_floor > 0`, `ci_low > 0` and `p_holm < 0.05` in `effect.csv` (floor `u10-clean-eo`). No condition was REAL for any detector. Lowest `p_holm` 0.161: zscore-point, dup5-eo and dup5-alo (raw p 0.0322, the 10,000-permutation estimate of the exact 2/64 = 0.03125).
+- **Holm family size in `effect.csv`: C = 5.** Each of its 21 (detector, mitigation) families holds the five non-floor conditions clean-alo, crash-alo, crash-eo, dup5-alo, dup5-eo; 5 x 0.0322 = 0.161.
+- **Floor: 0 pipeline errors everywhere** (every detector, every mitigation, all 5 repeats).
+- **Repeat spread ~0.** In `repeats.csv` 119 of 126 rows have a pipeline-error SD of exactly 0, the other 7 at most 0.71 (errors summed over the 10 series). Per series: 7 of 1,260 (condition, detector, mitigation, series) cells differ between repeats at all; mean within-series repeat variance 0.0013 against a mean between-series variance of series means of 0.4756.
+- **What the pilot could reach.** zscore-point dup5 had excess in 6 of 10 series; with every excess >= 0 the minimum attainable two-sided sign-flip p is then 2/2^6 = 2/64. Under Holm with C = 5 the bar is p < 0.01, which needs at least 8 series with excess (2/2^8 = 0.0078). **At N = 10 the pilot could call a condition REAL only if at least 8 of 10 series showed it, whatever the size of the excess.** EXPERIMENTS.md's "2/1024" assumed all 10 series differ.
+- **Point-level effects exist on Tuning** (motivation, not proof: Tuning only, one repeat, no floor run).
+  - B-check (`77eefe7`): zscore-point late10 16 errors in 3 of 10 series, stall10 4 in 2 of 10.
+  - bcheck2 (config `db92b53`, result `cf5878b`): zscore-point on 14 fresh series, late10 26 errors in 5 of 14, stall10 15 in 5 of 14, dup5 26 in 10 of 14.
+
+### Power calculation (computed; code and output in the session scratchpad)
+
+**Method.**
+- Per (detector, condition) under `none`: per-series excess over the floor, averaged over repeats, exactly as `against_floor` computes it. bcheck and bcheck2 have no floor run, so their excess is errors - 0, taking the floor at the pilot's measured 0.
+- Each simulation draws N series with replacement from the observed per-series excess vector. It then decides with the code that writes `effect.csv`: `paired_test` against the floor (sign-flip, 10,000 permutations, seed 0; bootstrap 95 % interval, 2,000 resamples). REAL if excess > 0, `ci_low` > 0 and `p_holm` < 0.05.
+- **Holm across C conditions.** The other C - 1 conditions in the family are taken as null at p = 1, as every all-zero pilot condition was. The target then ranks first and `p_holm` = min(1, C * p). This is the conservative case: if the others are real too, Holm relaxes, down to p < 0.05.
+- **Sims:** 10,000 per cell, for N in {20, 30, 40, 60, 80} and C in {5, 10, 20}.
+
+**Observed per-series excess under `none`** (n series, prevalence = share with excess > 0, values in descending order with zeros dropped):
+
+| # | source | detector | condition | n | prevalence | sum | non-zero values |
+|---|---|---|---|---|---|---|---|
+| 8 | pilot | zscore | dup5-alo | 10 | 0.30 | 8.2 | 4.2, 3, 1 |
+| 9 | pilot | zscore | dup5-eo | 10 | 0.30 | 8 | 4, 3, 1 |
+| 11 | pilot | zscore-point | crash-alo | 10 | 0.20 | 1.6 | 1, 0.6 |
+| 13 | pilot | zscore-point | dup5-alo | 10 | 0.60 | 18 | 10, 3, 2, 1, 1, 1 |
+| 14 | pilot | zscore-point | dup5-eo | 10 | 0.60 | 18 | 10, 3, 2, 1, 1, 1 |
+| 15 | bcheck | zscore | late10 | 10 | 0.10 | 3 | 3 |
+| 16 | bcheck | zscore-point | late10 | 10 | 0.30 | 16 | 13, 2, 1 |
+| 17 | bcheck | zscore | stall10 | 10 | 0.30 | 4 | 2, 1, 1 |
+| 18 | bcheck | zscore-point | stall10 | 10 | 0.20 | 4 | 3, 1 |
+| 19 | bcheck2 | zscore-point | dup5 | 14 | 0.71 | 26 | 17, 1 (x9) |
+| 20 | bcheck2 | zscore-point | late10 | 14 | 0.36 | 26 | 20, 2, 2, 1, 1 |
+| 21 | bcheck2 | zscore-point | stall10 | 14 | 0.36 | 15 | 7, 4, 2, 1, 1 |
+
+No observed excess is negative. **Zero in every series** (power 0 by construction; the pilot gives no evidence these effects exist at all): chronos-bolt-tiny on all five pilot conditions; zscore clean-alo, crash-eo, crash-alo; zscore-point clean-alo, crash-eo.
+
+**Simulated power, P(REAL)**, each cell C = 5 / 10 / 20:
+
+| # | effect | N = 20 | N = 30 | N = 40 | N = 60 | N = 80 |
+|---|---|---|---|---|---|---|
+| 8 | pilot zscore dup5-alo | 0.23 / 0.11 / 0.04 | 0.72 / 0.57 / 0.41 | 0.94 / 0.89 / 0.80 | 1.00 / 1.00 / 0.99 | 1.00 / 1.00 / 1.00 |
+| 9 | pilot zscore dup5-eo | 0.22 / 0.11 / 0.05 | 0.72 / 0.57 / 0.41 | 0.94 / 0.89 / 0.80 | 1.00 / 1.00 / 0.99 | 1.00 / 1.00 / 1.00 |
+| 11 | pilot zscore-point crash-alo | 0.03 / 0.01 / 0.00 | 0.24 / 0.12 / 0.06 | 0.56 / 0.41 / 0.27 | 0.93 / 0.87 / 0.79 | 0.99 / 0.99 / 0.94 |
+| 13 | pilot zscore-point dup5-alo | 0.98 / 0.94 / 0.87 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 |
+| 14 | pilot zscore-point dup5-eo | 0.98 / 0.94 / 0.87 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 |
+| 15 | bcheck zscore late10 | 0.00 / 0.00 / 0.00 | 0.01 / 0.00 / 0.00 | 0.04 / 0.02 / 0.00 | 0.25 / 0.14 / 0.07 | 0.56 / 0.42 / 0.18 |
+| 16 | bcheck zscore-point late10 | 0.23 / 0.11 / 0.05 | 0.72 / 0.57 / 0.41 | 0.94 / 0.89 / 0.80 | 1.00 / 1.00 / 0.99 | 1.00 / 1.00 / 1.00 |
+| 17 | bcheck zscore stall10 | 0.23 / 0.11 / 0.05 | 0.72 / 0.57 / 0.42 | 0.94 / 0.89 / 0.80 | 1.00 / 1.00 / 0.99 | 1.00 / 1.00 / 1.00 |
+| 18 | bcheck zscore-point stall10 | 0.03 / 0.01 / 0.00 | 0.24 / 0.13 / 0.06 | 0.57 / 0.41 / 0.28 | 0.93 / 0.87 / 0.79 | 0.99 / 0.99 / 0.94 |
+| 19 | bcheck2 zscore-point dup5 | 1.00 / 1.00 / 0.99 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 |
+| 20 | bcheck2 zscore-point late10 | 0.42 / 0.26 / 0.14 | 0.89 / 0.80 / 0.67 | 0.99 / 0.98 / 0.95 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 |
+| 21 | bcheck2 zscore-point stall10 | 0.42 / 0.26 / 0.14 | 0.90 / 0.81 / 0.68 | 0.99 / 0.97 / 0.94 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 |
+
+**Smallest grid N with power >= 0.8** (C = 5 / 10 / 20):
+- 20 / 20 / 20: #13, #14, #19.
+- 30 / 30 / 40: #21.
+- 30 / 40 / 40: #20.
+- 40 / 40 / 40: #9, #16, #17.
+- 40 / 40 / 60: #8. Its 0.80 at N = 40, C = 20 is just under the line; #9's just over.
+- 60 / 60 / 80: #11, #18.
+- **Not reached at N <= 80 for any C: #15, zscore late10** (prevalence 0.10; power 0.42 at N = 80, C = 10). It is **not detectable at this budget**.
+
+**Why only prevalence matters here (DERIVED, checked).** Every observed excess is >= 0. The sign-flip p is then exactly 2 / 2^k, where k is the number of series with excess, and `ci_low` > 0 holds whenever k is large enough to pass. So a condition is REAL iff k >= k_min, with k_min = 8, 9, 10 for C = 5, 10, 20, and the size of the excess does not enter. Power is then P(Binomial(N, prevalence) >= k_min).
+- This closed form matches the simulation to within 0.10 in every cell.
+- The largest gaps are at C = 20. There, at k = 10, the exact p 0.00195 is close enough to the bar 0.0025 that the code's 10,000-permutation estimate sometimes crosses it. The simulated value, which is what the analysis would do, is the one reported.
+
+**Minimum detectable prevalence** (DERIVED from the closed form: the smallest share of series with excess at which power reaches 0.8, any excess size). It does not depend on the prevalences estimated above:
+
+| N | C = 5 | C = 10 | C = 20 |
+|---|---|---|---|
+| 20 | 0.469 | 0.519 | 0.568 |
+| 30 | 0.322 | 0.357 | 0.392 |
+| 40 | 0.245 | 0.272 | 0.299 |
+| 60 | 0.166 | 0.184 | 0.202 |
+| 80 | 0.125 | 0.139 | 0.153 |
+
+**RQ4, supplementary** (zscore-point, `caas-pt-PS` minus the baseline per series, the same decision code with the signs reversed; 2,000 sims per cell, fewer than RQ1's). Power at N = 40 / 60 / 80, C = 10:
+- **dup5 (bcheck2):** vs `none` 1.00 / 1.00 / 1.00; vs `point-reorder` 1.00 / 1.00 / 1.00.
+- **late10 vs `none`, bcheck:** 0.89 / 1.00 / 1.00.
+- **late10 vs `none`, bcheck2:** 0.68 / 0.94 / 0.99. One series is worse under CAAS, so the closed form above does not apply.
+- **No difference in any series, so nothing to detect:** late10 vs `point-reorder` and stall10 vs either baseline.
+- **Not used:** window-level CAAS. The pilot's `paired.csv` rows for it were not used here.
+
+**Limits of this calculation, stated now.**
+1. **Small samples behind the prevalences.** They come from 10 or 14 Tuning series, bcheck and bcheck2 with one repeat. 95 % Clopper-Pearson intervals: 1/10 0.003-0.445; 2/10 0.025-0.556; 3/10 0.067-0.652; 6/10 0.262-0.878; 5/14 0.128-0.649; 10/14 0.419-0.916. The power table treats the observed distributions as true. The minimum-detectable-prevalence table is the statement that does not.
+2. **Eva may differ from Tuning.** Its families include LTDB, NEK, SMD and SVDB, which are absent from Tuning's 24 passing series.
+3. **The floor is assumed to be 0.** That was measured in the pilot only. A non-zero floor on Eva would put negative differences into the test and lower power.
+4. **Effects are measured at one rate each:** 5 % duplicates, 10 % late, 10 % stall, crashes at 2 per hour. The MATRIX v2 rates may differ.
+5. **Throughput at N = 60 is untested.** Series replay concurrently, and bcheck2's 14 series took 343-347 s per run at 20x. Whether 60 run through the same laptop Flink setup without lost records is for MATRIX v2 and the scale harness to show. Stage 2 cost grows linearly with N.
+
+### Decision (draft for review)
+
+- **Continue to the full matrix.** The pilot's NO-GO stays on record unchanged. It reads "not detected at this size": at N = 10 and C = 5, no effect present in fewer than 8 of 10 series could pass.
+- **Split.** Final effect claims (RQ1, RQ4) are tested **once** on Eva (ADR-071), specifically TSB-AD-U-Eva, the benchmark's curated 350-series list. 159 of them pass the pilot's selection rule, across 14 families. The rule is the first labelled anomaly at or after the training span and before the 6,000-point cut; the same computation gives 24 on Tuning, matching ADR-082. Tuning (24 passing series) is for tuning only.
+- **N = 60 series**, chosen by the pilot's rule on Eva, stratified by family, seeded, and listed in the MATRIX v2 ADR before any run.
+  - Proposed allocation: one per family, then the remaining 46 in proportion to each family's other passing series (largest remainder), drawn at random within each family from a recorded seed.
+  - That gives IOPS 4, LTDB 2, MSL 3, NAB 7, NEK 2, OPPORTUNITY 8, SED 1, SMAP 6, SMD 1, SVDB 1, TODS 1, UCR 9, WSD 5, YAHOO 10.
+  - Why 60: at N = 60 and C <= 10, every observed effect with prevalence >= 0.2 has power >= 0.87, and the minimum detectable prevalence is 0.184. N = 40 leaves the two prevalence-0.2 effects (#11, #18) at 0.41. N = 80 is the alternative below.
+- **C <= 10 conditions per Holm family.** The sample size is planned for this. The MATRIX v2 ADR keeps every RQ1 (detector, mitigation) family at 10 or fewer non-floor conditions, or re-runs this calculation for its C before any run. At C = 20, #11 and #18 fall to 0.79.
+- **R = 2.**
+  - Why not more: within-series repeat variance (0.0013) is under 0.3 % of between-series variance (0.4756), and 119 of 126 pilot rows had a repeat SD of 0. The test averages repeats per series, so further repeats add almost nothing to it.
+  - Why not 1: repeats are not identical (G-21; 7 of 1,260 pilot cells changed, for example `142_MSL` zscore-point crash-alo 1, 1, 0, 0, 1). Late and stall faults have one repeat so far, so their spread is unmeasured, and two repeats measure it on every new condition.
+- **Pre-registered rule, RQ1**, per detector under `none`, the same as the pilot: a fault condition is REAL if `excess_over_floor > 0`, `ci_low > 0` and `p_holm < 0.05`, with Holm within each (detector, mitigation) family, against a faultless floor configured exactly like the reference.
+- **Pre-registered rule, RQ4**, per (condition, detector): CAAS against each baseline, paired by series on pipeline-induced errors (averaged over repeats), sign-flip test, Holm across the baselines within that (condition, detector), as `paired.csv` groups them.
+  - CAAS beats a baseline if the mean difference (CAAS - baseline) < 0, `ci_high < 0` and `p_holm < 0.05`. The interval condition is added to mirror RQ1; it was not in the brief.
+  - CAAS loses to a baseline if the same holds with the signs reversed, and that is reported with the same prominence.
+- **Listed now as not detectable at N = 60** (C <= 10, power < 0.8). A null on any of these is reported as "not detected at this size", never as "no effect":
+  - Any effect present in fewer than about 18 % of series (C = 10; 16.6 % at C = 5).
+  - Of the observed effects, #15 zscore late10 (prevalence 0.10, power 0.14).
+  - Every cell that was zero in all series in the pilot, so has no power estimate at all: chronos-bolt-tiny under dup5, crash and clean-alo; zscore under crash and clean-alo; zscore-point under crash-eo and clean-alo.
+  - If MATRIX v2 needs C > 10, #11 and #18 join this list.
+- **Left to the MATRIX v2 ADR:** the faults, rates, detectors and mitigations, and the 60 series themselves.
+
+### Options Considered
+
+#### Option 1: continue as above, N = 60, R = 2, C <= 10, Eva once (draft)
+**Pros:** every observed effect except #15 reaches 0.8 power, and a null has a stated meaning (the minimum detectable prevalence). Two repeats measure repeat noise on new conditions. **Cons:** caps each family at 10 conditions. The effects are estimated from small Tuning samples (limit 1).
+
+#### Option 2: N = 80, allowing C up to 20
+**Pros:** #11 and #18 reach 0.94 at C = 20, and the minimum detectable prevalence falls to 0.139-0.153. **Cons:** a third more pipeline load per run, at a throughput that is already untested at 60. It draws 80 of the 159 passing Eva series. #15 still stays below 0.8. **Not chosen in this draft; the architect's call if MATRIX v2 needs more than 10 conditions per family.**
+
+#### Option 3: N = 40
+**Rejected:** #11 and #18 reach only 0.41 at C = 10, and the minimum detectable prevalence is 0.272.
+
+#### Option 4: stop and publish the pilot as a null
+**Rejected:** at N = 10 and C = 5 the pilot could not pass any effect present in fewer than 8 of 10 series. B-check and bcheck2 show point-level effects in 20-71 % of series, which N = 10 cannot certify. Publishing it as "no effect" would overstate it.
+
+#### Option 5: continue on Tuning only
+**Rejected (ADR-071):** Tuning carried every design look so far (pilot, B-check, bcheck2, ADR-081, ADR-082). Only 24 of its series pass the selection rule, under N = 40 even if reuse were allowed.
+
+#### Option 6: more repeats instead of more series
+**Rejected:** the variance is between series, not between repeats (0.4756 against 0.0013). The unit of the test is the series, and the p-value depends on how many series show the effect, which repeats cannot change.
+
+### Consequences
+- **Easier:** a full-matrix null now has a stated size ("not detected at this size" means prevalence below about 18 % at C = 10). The decision rule and N are fixed before any Eva data exists.
+- **Harder:** MATRIX v2 must fit each family into 10 conditions or redo this calculation. Eva can be looked at only once.
+- **Cost:** each run replays 60 series instead of 10 or 14, and each condition runs 2 times instead of the pilot's 5.
+- **Found while drafting:** `paired()` in `vigil.pifa.analysis` picks the CAAS setting by the prefix `caas-PAS`, so point-level CAAS (`caas-pt-PS`) gets no `paired.csv` rows. The scratch analyses of bcheck and bcheck2 wrote an empty `paired.csv`. RQ4 cannot be read for point detectors until this is fixed (action item 4). No code is changed by this ADR.
+
+### Validation plan
+- The power script and its output stay in the session scratchpad until review. On acceptance they are committed under `experiments/pifa/` so the table can be re-run from the repo: inputs are the committed pilot CSVs and the bcheck and bcheck2 runs and scores; seeds are fixed.
+- MATRIX v2 states its C per family and, if C > 10, the re-run power table, before any run.
+
+### Action Items
+1. [ ] Commit this ADR as Proposed.
+2. [ ] Architect review: N, C, R, the split, the stratified allocation, and the RQ4 interval condition.
+3. [ ] MATRIX v2 ADR: conditions with C <= 10 per family (or a re-run calculation), and the 60 Eva series listed by the rule, stratified and seeded, before any run.
+4. [ ] Fix `paired()` to include point-level CAAS (`caas-pt-PS`), with a test, before the full matrix is analysed.
+5. [ ] On acceptance, commit the power script under `experiments/pifa/`.
+
 ---
 *Living log. Supersede, don't rewrite.*
