@@ -888,9 +888,9 @@ Columns as in `docs/PROGRESS.md` section 0: FA / M pipeline false alarms / misse
 
 ## ADR-080 - Why we continue after the pilot's NO-GO: power, sample size, and the full-matrix rule
 
-**Status:** Proposed
+**Status:** Accepted (amended 2026-11-07)
 **Date:** 2026-11-07
-**Deciders:** the architect (Vaishnavi Chaughule). Drafted by the implementer at the architect's direction, for review.
+**Deciders:** the architect (Vaishnavi Chaughule). Drafted by the implementer at the architect's direction; accepted by the architect with two additions, the throughput gate and "Eva once", before any full-matrix data.
 **Scope:** whether the full matrix runs after the pilot's NO-GO, and if so on which split, how many series (N), how many repeats (R), the family size (C) the sample size is planned for, and the pre-registered rule for RQ1 and RQ4. The matrix itself (faults x rates x detectors x mitigations) is left to the MATRIX v2 ADR.
 **Number:** reserved for this question by `docs/PROGRESS.md` section 5 (b) since `be661e7`; written after ADR-081 and ADR-082, so it sits after them in the log.
 
@@ -988,7 +988,7 @@ No observed excess is negative. **Zero in every series** (power 0 by constructio
 4. **Effects are measured at one rate each:** 5 % duplicates, 10 % late, 10 % stall, crashes at 2 per hour. The MATRIX v2 rates may differ.
 5. **Throughput at N = 60 is untested.** Series replay concurrently, and bcheck2's 14 series took 343-347 s per run at 20x. Whether 60 run through the same laptop Flink setup without lost records is for MATRIX v2 and the scale harness to show. Stage 2 cost grows linearly with N.
 
-### Decision (draft for review)
+### Decision
 
 - **Continue to the full matrix.** The pilot's NO-GO stays on record unchanged. It reads "not detected at this size": at N = 10 and C = 5, no effect present in fewer than 8 of 10 series could pass.
 - **Split.** Final effect claims (RQ1, RQ4) are tested **once** on Eva (ADR-071), specifically TSB-AD-U-Eva, the benchmark's curated 350-series list. 159 of them pass the pilot's selection rule, across 14 families. The rule is the first labelled anomaly at or after the training span and before the 6,000-point cut; the same computation gives 24 on Tuning, matching ADR-082. Tuning (24 passing series) is for tuning only.
@@ -1002,22 +1002,31 @@ No observed excess is negative. **Zero in every series** (power 0 by constructio
   - Why not 1: repeats are not identical (G-21; 7 of 1,260 pilot cells changed, for example `142_MSL` zscore-point crash-alo 1, 1, 0, 0, 1). Late and stall faults have one repeat so far, so their spread is unmeasured, and two repeats measure it on every new condition.
 - **Pre-registered rule, RQ1**, per detector under `none`, the same as the pilot: a fault condition is REAL if `excess_over_floor > 0`, `ci_low > 0` and `p_holm < 0.05`, with Holm within each (detector, mitigation) family, against a faultless floor configured exactly like the reference.
 - **Pre-registered rule, RQ4**, per (condition, detector): CAAS against each baseline, paired by series on pipeline-induced errors (averaged over repeats), sign-flip test, Holm across the baselines within that (condition, detector), as `paired.csv` groups them.
-  - CAAS beats a baseline if the mean difference (CAAS - baseline) < 0, `ci_high < 0` and `p_holm < 0.05`. The interval condition is added to mirror RQ1; it was not in the brief.
+  - CAAS beats a baseline if the mean difference (CAAS - baseline) < 0, `ci_high < 0` and `p_holm < 0.05`. The interval condition was added to mirror RQ1; the architect kept it at acceptance.
   - CAAS loses to a baseline if the same holds with the signs reversed, and that is reported with the same prominence.
 - **Listed now as not detectable at N = 60** (C <= 10, power < 0.8). A null on any of these is reported as "not detected at this size", never as "no effect":
   - Any effect present in fewer than about 18 % of series (C = 10; 16.6 % at C = 5).
   - Of the observed effects, #15 zscore late10 (prevalence 0.10, power 0.14).
   - Every cell that was zero in all series in the pilot, so has no power estimate at all: chronos-bolt-tiny under dup5, crash and clean-alo; zscore under crash and clean-alo; zscore-point under crash-eo and clean-alo.
   - If MATRIX v2 needs C > 10, #11 and #18 join this list.
+- **Throughput gate**, decided before the smoke:
+  - Before the full matrix, one clean 60-series smoke at 20x (exactly-once, `drop`).
+  - Pass = observations == sends, 0 restores, job RUNNING, `windows_incomplete` == 0 (`run_meta.json` `export`).
+  - If it fails, Stage 1 runs the 60 series in batches of 15, each batch with its own clean reference and floor. The per-series analysis is unchanged.
+- **Eva once.** All Eva conditions run in one matrix. A run may be redone only if it fails the infrastructure completeness check (ADR-075, ADR-076), never because of a result.
 - **Left to the MATRIX v2 ADR:** the faults, rates, detectors and mitigations, and the 60 series themselves.
+
+**Amendment (architect, 2026-11-07, before any full-matrix data).** Accepted with N = 60, C <= 10, R = 2, the curated TSB-AD-U-Eva list, the stratified allocation and the RQ4 `ci_high < 0` condition kept as drafted. Two additions:
+- the throughput gate, including its batch-of-15 fallback, fixed before the smoke runs;
+- "Eva once", so a result can never be the reason to redo an Eva run.
 
 ### Options Considered
 
-#### Option 1: continue as above, N = 60, R = 2, C <= 10, Eva once (draft)
+#### Option 1: continue as above, N = 60, R = 2, C <= 10, Eva once (chosen)
 **Pros:** every observed effect except #15 reaches 0.8 power, and a null has a stated meaning (the minimum detectable prevalence). Two repeats measure repeat noise on new conditions. **Cons:** caps each family at 10 conditions. The effects are estimated from small Tuning samples (limit 1).
 
 #### Option 2: N = 80, allowing C up to 20
-**Pros:** #11 and #18 reach 0.94 at C = 20, and the minimum detectable prevalence falls to 0.139-0.153. **Cons:** a third more pipeline load per run, at a throughput that is already untested at 60. It draws 80 of the 159 passing Eva series. #15 still stays below 0.8. **Not chosen in this draft; the architect's call if MATRIX v2 needs more than 10 conditions per family.**
+**Pros:** #11 and #18 reach 0.94 at C = 20, and the minimum detectable prevalence falls to 0.139-0.153. **Cons:** a third more pipeline load per run, at a throughput that is already untested at 60. It draws 80 of the 159 passing Eva series. #15 still stays below 0.8. **Not chosen.** If MATRIX v2 needs more than 10 conditions per family, this calculation is re-run before any run.
 
 #### Option 3: N = 40
 **Rejected:** #11 and #18 reach only 0.41 at C = 10, and the minimum detectable prevalence is 0.272.
@@ -1040,13 +1049,15 @@ No observed excess is negative. **Zero in every series** (power 0 by constructio
 ### Validation plan
 - The power script and its output stay in the session scratchpad until review. On acceptance they are committed under `experiments/pifa/` so the table can be re-run from the repo: inputs are the committed pilot CSVs and the bcheck and bcheck2 runs and scores; seeds are fixed.
 - MATRIX v2 states its C per family and, if C > 10, the re-run power table, before any run.
+- The throughput gate's smoke runs, and is judged by the pass condition above, before the full matrix.
 
 ### Action Items
-1. [ ] Commit this ADR as Proposed.
-2. [ ] Architect review: N, C, R, the split, the stratified allocation, and the RQ4 interval condition.
+1. [x] Commit this ADR as Proposed (`dd8c909`).
+2. [x] Architect review: Accepted with two additions (throughput gate, Eva once), before any full-matrix data.
 3. [ ] MATRIX v2 ADR: conditions with C <= 10 per family (or a re-run calculation), and the 60 Eva series listed by the rule, stratified and seeded, before any run.
 4. [ ] Fix `paired()` to include point-level CAAS (`caas-pt-PS`), with a test, before the full matrix is analysed.
 5. [ ] On acceptance, commit the power script under `experiments/pifa/`.
+6. [ ] Throughput gate: the clean 60-series smoke at 20x, judged by its pass condition, before the full matrix.
 
 ---
 *Living log. Supersede, don't rewrite.*
