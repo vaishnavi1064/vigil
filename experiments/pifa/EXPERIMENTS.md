@@ -131,6 +131,18 @@ Decided already:
      reference (first repeat), so a difference in alerts is the stream's and not the
      calibration's; the test is Welch's, and a quantity with no spread at either speed is
      equivalent exactly when its difference lies within the margin.
+   - **Amendment, 2026-11-09 (architect), after the 22 duplicate and late runs at `55c6747`
+     and before any B-12 scoring, calibration or analysis:**
+     (a) a third condition, **stall10**: 60 s source stalls over 10 % of the sources' span,
+     exactly as in `full.yaml`, at 1x and 20x, 5 repeats each, under `exactly_once` and
+     `drop`. Stalls are the matrix's fault most entangled with processing time (the idle
+     timeout is 30 s live and 1.5 s at 20x), and without it the check left them resting on
+     ADR-058's argument. The 22 runs are reused unchanged; the stall runs are made at the
+     amendment's commit, against the same two references.
+     (b) **margin floors**: a count (`late_count`, alerts per series) is floored at 1 and
+     `completeness_mean`, a mean ratio, at one percentage point as for a fraction; the mean
+     watermark lag keeps two 1x standard deviations with no floor. Without (b), a count with
+     no spread at 1x had a margin of 0, and one alert of scheduling noise at 20x failed it.
    If the check fails, the full matrix runs at the slowest speed that passes, or the paper
    reports 20x results as a separate, labelled configuration.
 5. **Run-to-run variability.** The pipeline's scheduling is real, so repeated runs differ.

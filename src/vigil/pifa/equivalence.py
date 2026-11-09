@@ -8,7 +8,8 @@ a difference in the stream and not in the calibration.
 
 Per condition and quantity the 1x and 20x repeats are compared by two one-sided Welch
 t-tests (Schuirmann's TOST) at alpha 0.05. The margin is two between-repeat standard
-deviations at 1x, floored at one percentage point for a fraction; a quantity is equivalent
+deviations at 1x, floored at one percentage point for a fraction and, since the 2026-11-09
+amendment, at one for a count (`margin_for`); a quantity is equivalent
 when both one-sided nulls are rejected. With no spread in either group there is no test to
 run, and the quantity is equivalent exactly when the difference lies within the margin.
 """
@@ -27,6 +28,9 @@ from vigil.pifa.metrics import episodes
 
 SLIDE_MS = 10_000
 FRACTION_FLOOR = 0.01
+COUNT_FLOOR = 1.0
+FRACTION_QUANTITIES = frozenset({"completeness_mean"})
+COUNT_QUANTITIES = frozenset({"late_count"})
 ALPHA = 0.05
 
 
@@ -100,8 +104,19 @@ def tost(slow: list[float], fast: list[float], margin: float, alpha: float = ALP
 
 
 def margin_for(quantity: str, slow: list[float]) -> float:
+    """Two between-repeat SDs at 1x, floored by the quantity's kind (amended 2026-11-09).
+
+    Without a floor a quantity with no spread at 1x had a margin of 0, so a single unit of
+    scheduling noise at 20x failed it. A fraction (completeness_mean is a mean ratio in [0, 1])
+    is floored at one percentage point, a count at one. The watermark lag keeps no floor: it
+    is the quantity a real difference between the speeds would move first.
+    """
     spread = 2.0 * statistics.stdev(slow) if len(slow) > 1 else 0.0
-    return max(spread, FRACTION_FLOOR) if quantity.startswith("fraction_") else spread
+    if quantity.startswith("fraction_") or quantity in FRACTION_QUANTITIES:
+        return max(spread, FRACTION_FLOOR)
+    if quantity.startswith("alerts:") or quantity in COUNT_QUANTITIES:
+        return max(spread, COUNT_FLOOR)
+    return spread
 
 
 def compare(slow_runs: list[dict[str, float]], fast_runs: list[dict[str, float]]):

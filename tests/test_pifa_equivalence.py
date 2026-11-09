@@ -38,7 +38,34 @@ def test_with_no_spread_the_difference_is_compared_with_the_margin_directly():
 
 def test_a_fraction_margin_is_floored_at_one_percentage_point():
     assert margin_for("fraction_in", [0.5] * 5) == 0.01
-    assert margin_for("late_count", [7.0] * 5) == 0.0
+    # completeness_mean is a mean ratio in [0, 1], so it takes the fraction floor
+    # (amendment 2026-11-09, EXPERIMENTS.md section 6).
+    assert margin_for("completeness_mean", [0.98] * 5) == 0.01
+
+
+def test_a_count_margin_is_floored_at_one():
+    # Amendment 2026-11-09: with no spread at 1x a count's margin was 0, so one alert of
+    # scheduling noise at 20x failed the check on its own.
+    assert margin_for("late_count", [7.0] * 5) == 1.0
+    assert margin_for("alerts:003_NAB", [3.0] * 5) == 1.0
+    # The floor is a floor: two SDs at 1x still win when larger.
+    spread = [1.0, 2.0, 3.0, 4.0, 5.0]
+    assert margin_for("late_count", spread) == pytest.approx(2 * 1.5811, abs=1e-3)
+
+
+def test_watermark_lag_keeps_two_sds_with_no_floor():
+    assert margin_for("watermark_lag_mean_ms", [800.0] * 5) == 0.0
+
+
+def test_one_alert_of_noise_at_20x_is_inside_the_count_floor():
+    slow = [{"alerts:003_NAB": 3.0}] * 5
+    fast = [{"alerts:003_NAB": v} for v in (3.0, 3.0, 4.0, 3.0, 3.0)]
+    (row,) = compare(slow, fast)
+    assert row.margin == 1.0 and row.equivalent
+    # A whole alert more on every repeat is not noise: the difference reaches the margin and
+    # the test cannot place it inside.
+    far = [{"alerts:003_NAB": 5.0}] * 5
+    assert not compare(slow, far)[0].equivalent
 
 
 def test_a_disposition_a_run_never_produced_counts_as_zero_there():

@@ -7,6 +7,18 @@
 # References: one clean reference per speed, from the first repeat only. Alert thresholds
 # for BOTH speeds come from the 1x reference, so a difference in alerts is a difference in
 # the stream, not in the calibration (fixed with the protocol, EXPERIMENTS.md).
+#
+# AMENDED 2026-11-09 (architect), after the 22 dup5/late5 runs and before any B-12 scoring,
+# calibration or analysis:
+#   (a) stall10 added, 60 s source stalls over 10 % of the sources' span exactly as in
+#       full.yaml, at 1x and 20x, 5 repeats. Stalls are the matrix's fault most entangled with
+#       processing time (a 30 s idle timeout live, 1.5 s at 20x), which the original two
+#       conditions did not test. The 22 runs are kept: a condition's hash covers only its own
+#       data, faults and pipeline, so they are unchanged (at 55c6747); the stall runs are made
+#       at the amendment's commit and reuse the same two references.
+#   (b) the margin is floored at 1 for a count (late_count, alerts per series) and at 1 pp for
+#       completeness_mean as for a fraction; the watermark lag keeps 2 SD with no floor
+#       (vigil.pifa.equivalence.margin_for).
 name: equivalence
 seed: 20261011
 repeats: 5
@@ -28,11 +40,14 @@ faults:
   late:
     template: {type: late, delay: {kind: exponential, scale_ms: 9000, min_ms: 6000}}
     rates: [0.05]
+  stall:
+    template: {type: stall, duration_ms: 60000, scope: source}
+    rates: [0.10]
 pipeline:
   delivery_mode: exactly_once
   late_policy: drop
 grid:
-  - {data: [u3], faults: [dup, late], speedup: [1, 20]}
+  - {data: [u3], faults: [dup, late, stall], speedup: [1, 20]}
 score:
   detectors: [zscore]
   mitigations: [none]
