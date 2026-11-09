@@ -1,0 +1,153 @@
+# DRAFT. NOT FROZEN, NOT RUN. The full matrix of ADR-083 (MATRIX v2, accepted and amended), as
+# far as it is known before the code freeze. It is committed again, unchanged or corrected, at
+# the frozen commit, and only then run: after the rest of ADR-083's build list, the equivalence
+# check (B-12) and the throughput gate (gate60.yaml) at that commit. Eva runs once (ADR-080):
+# a run is redone only for an infrastructure failure, never because of a result.
+#
+# Series: the 60 curated TSB-AD-U-Eva series of experiments/pifa/power/eva60.txt (ADR-080's
+# rule, pick_eva60.py). R = 2, a clean reference per repeat.
+#
+# Primary block (late_policy drop), against the floor eva60-clean-eo (RQ1, C = 9 per
+# (detector, mitigation) family): dup1, dup5, dup10, late5, late10, stall5, stall10 under
+# exactly-once; clean-alo (delivery mode alone) and crash-alo (this pipeline's recorded crash,
+# derived) under at-least-once. Secondary block: late10 under late_policy rescore and buffer,
+# each against its own clean floor, its own Holm family (C = 2), reported separately.
+#
+# Stage 2: mitigations by input level (ADR-083 section 2): window detectors get 8 baselines and
+# three CAAS scoring runs (A on = the default caas-PASK; A off; protection off); zscore-point gets
+# 5 baselines, point-reorder, and two point-CAAS runs (P3 on = caas-pt-PS; P3 off). 30 (detector,
+# mitigation) pairs, each split into 3 shards for Explorer's 3 h wall limit: 90 array tasks.
+#
+# Analysis: `run_matrix.py analyze` with grid default gives RQ1 (effect.csv, floors per late
+# policy) and RQ4 (paired.csv, CAAS against the baselines: C = 8 for window detectors, 6 for
+# zscore-point). The ablation is a second pass, `analyze.py --grid oneoff` (C = 5 for windows,
+# 7 for points). If the throughput gate fails, Stage 1 runs the series in batches of 15, each
+# with its own reference and floor, and analyze.batches pools them back (ADR-080, ADR-083).
+name: full
+seed: 20261011
+repeats: 2
+references: per_repeat
+data:
+  eva60:
+    dataset: tsb-ad-u
+    split: eval
+    series:
+      - 002_NAB_id_2_WebService_tr_1500_1st_4106
+      - 014_NAB_id_14_WebService_tr_500_1st_1045
+      - 015_NAB_id_15_Synthetic_tr_1007_1st_2787
+      - 018_NAB_id_18_Facility_tr_500_1st_669
+      - 019_NAB_id_19_Facility_tr_1007_1st_1171
+      - 020_NAB_id_20_Synthetic_tr_1007_1st_2679
+      - 024_NAB_id_24_Synthetic_tr_1007_1st_2787
+      - 039_WSD_id_11_WebService_tr_1746_1st_1846
+      - 058_WSD_id_30_WebService_tr_1136_1st_1236
+      - 094_WSD_id_66_WebService_tr_3309_1st_3914
+      - 106_WSD_id_78_WebService_tr_3363_1st_3463
+      - 139_WSD_id_111_WebService_tr_1701_1st_1801
+      - 140_MSL_id_1_Sensor_tr_530_1st_630
+      - 141_MSL_id_2_Sensor_tr_500_1st_550
+      - 144_MSL_id_5_Sensor_tr_1525_1st_4590
+      - 191_SMD_id_14_Facility_tr_4596_1st_4696
+      - 222_LTDB_id_7_Medical_tr_3618_1st_3718
+      - 223_LTDB_id_8_Medical_tr_4456_1st_4556
+      - 236_SED_id_3_Medical_tr_3740_1st_3840
+      - 251_SVDB_id_15_Medical_tr_5421_1st_5521
+      - 263_IOPS_id_4_WebService_tr_3482_1st_3582
+      - 266_IOPS_id_7_WebService_tr_4010_1st_4110
+      - 272_IOPS_id_13_WebService_tr_3442_1st_3542
+      - 274_IOPS_id_15_WebService_tr_4591_1st_4691
+      - 281_NEK_id_5_WebService_tr_500_1st_974
+      - 284_NEK_id_8_WebService_tr_500_1st_976
+      - 295_TODS_id_9_Synthetic_tr_1250_1st_2046
+      - 313_UCR_id_11_Sensor_tr_2827_1st_4711
+      - 344_UCR_id_42_Sensor_tr_2851_1st_5365
+      - 364_UCR_id_62_Sensor_tr_2833_1st_5988
+      - 396_UCR_id_94_Medical_tr_1875_1st_5607
+      - 400_UCR_id_98_Environment_tr_2046_1st_5391
+      - 401_UCR_id_99_HumanActivity_tr_1671_1st_5920
+      - 405_UCR_id_103_Sensor_tr_2827_1st_5988
+      - 436_UCR_id_134_Medical_tr_1875_1st_4526
+      - 499_UCR_id_197_Environment_tr_2046_1st_5703
+      - 532_SMAP_id_2_Sensor_tr_2075_1st_5550
+      - 534_SMAP_id_4_Sensor_tr_1968_1st_4370
+      - 536_SMAP_id_6_Sensor_tr_2160_1st_5600
+      - 539_SMAP_id_9_Sensor_tr_1857_1st_4270
+      - 546_SMAP_id_16_Sensor_tr_2117_1st_4770
+      - 548_SMAP_id_18_Sensor_tr_2094_1st_5600
+      - 551_YAHOO_id_1_Synthetic_tr_500_1st_893
+      - 562_YAHOO_id_12_Synthetic_tr_500_1st_893
+      - 570_YAHOO_id_20_Synthetic_tr_500_1st_658
+      - 649_YAHOO_id_99_WebService_tr_500_1st_1386
+      - 657_YAHOO_id_107_WebService_tr_500_1st_1260
+      - 658_YAHOO_id_108_Synthetic_tr_500_1st_893
+      - 689_YAHOO_id_139_WebService_tr_500_1st_1073
+      - 755_YAHOO_id_205_Synthetic_tr_500_1st_893
+      - 780_YAHOO_id_230_Synthetic_tr_500_1st_893
+      - 797_YAHOO_id_247_Synthetic_tr_500_1st_893
+      - 843_OPPORTUNITY_id_2_HumanActivity_tr_808_1st_908
+      - 847_OPPORTUNITY_id_6_HumanActivity_tr_808_1st_908
+      - 849_OPPORTUNITY_id_8_HumanActivity_tr_1100_1st_1200
+      - 850_OPPORTUNITY_id_9_HumanActivity_tr_895_1st_995
+      - 854_OPPORTUNITY_id_13_HumanActivity_tr_1477_1st_1577
+      - 861_OPPORTUNITY_id_20_HumanActivity_tr_2085_1st_2185
+      - 865_OPPORTUNITY_id_24_HumanActivity_tr_2085_1st_2185
+      - 867_OPPORTUNITY_id_26_HumanActivity_tr_808_1st_908
+    max_points: 6000
+    interval_ms: 1000
+faults:
+  clean: []
+  dup:
+    template: {type: duplicate, gap: {kind: uniform, min_ms: 0, max_ms: 20000}}
+    rates: [0.01, 0.05, 0.10]
+  late:
+    template: {type: late, delay: {kind: exponential, scale_ms: 9000, min_ms: 6000}}
+    rates: [0.05, 0.10]
+  stall:
+    template: {type: stall, duration_ms: 60000, scope: source}
+    rates: [0.05, 0.10]
+  crash-alo:
+    faults:
+      - {type: pipeline_crash, trace: experiments/pifa/traces/crash-at-least-once-1x.json, crashes_per_hour: 2}
+    pipeline: {delivery_mode: at_least_once}
+  late10:
+    - {type: late, delay: {kind: exponential, scale_ms: 9000, min_ms: 6000}, rate: 0.10}
+pipeline:
+  late_policy: drop
+  speedup: 20
+grid:
+  - {data: [eva60], faults: [clean, dup, late, stall], delivery_mode: [exactly_once]}
+  - {data: [eva60], faults: [clean], delivery_mode: [at_least_once]}
+  - {data: [eva60], faults: [crash-alo]}
+  - {data: [eva60], faults: [clean, late10], delivery_mode: [exactly_once], late_policy: [rescore, buffer]}
+score:
+  detectors: [zscore, zscore-point, chronos-bolt-tiny]
+  mitigations:
+    aggregate: &window
+      - none
+      - reader-windows
+      - dedup-perfect
+      - {name: dedup-ttl, params: {ttl_ms: 60000}}
+      - {name: dedup-content, params: {horizon_ms: 30000}}
+      - gate
+      - allowed-lateness
+      - fixed-delay
+      - caas
+      - {name: caas, params: {expected_from_cadence: false}}
+      - {name: caas, params: {protect: false}}
+    sequence: *window
+    raw:
+      - none
+      - dedup-perfect
+      - {name: dedup-ttl, params: {ttl_ms: 60000}}
+      - {name: dedup-content, params: {horizon_ms: 30000}}
+      - gate
+      - point-reorder
+      - caas
+      - {name: caas, params: {point_protect: false}}
+  shards: 3
+analyze:
+  grid: default
+  floor:
+    drop: eva60-clean-eo
+    rescore: eva60-clean-eo-rescore
+    buffer: eva60-clean-eo-buffer
