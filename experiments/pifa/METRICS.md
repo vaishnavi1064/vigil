@@ -113,6 +113,13 @@ it is.
   are averaged over its repeats per series and set against the floor's, per detector and
   mitigation, by the same sign-flip test over series; Holm-adjusted within each (detector,
   mitigation) family (`effect.csv`). This is the test of whether a fault's effect is real.
+  With a floor per late policy (ADR-083), each condition is set against the floor of its own
+  late policy, and each late-policy block is its own Holm family. With `batches` (the
+  throughput gate's fallback), batch-run conditions are pooled back into one, each series
+  against its own batch's floor.
+- **Paired families** (ADR-083): RQ4 compares default CAAS with the baselines only, never with
+  CAAS variants. An ablation analysis (`--grid oneoff`) compares it only with its own level's
+  variants: five for windows, seven for points.
 
 ## 10. Outputs
 
