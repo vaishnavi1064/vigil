@@ -37,7 +37,7 @@ def dirs(matrix: Matrix, root: Path) -> tuple[Path, Path, Path]:
     return (
         root / "runs" / matrix.name,
         root / "scores" / matrix.name,
-        root / "results" / matrix.name,
+        root / "results" / matrix.results_name,
     )
 
 
@@ -202,6 +202,7 @@ def analyze(matrix: Matrix, root: Path, figures: bool) -> int:
         scores_dir,
         results_dir,
         grid=matrix.analyze.get("grid", "default"),
+        sweep=matrix.sweep,
         tolerance_ms=int(matrix.analyze.get("tolerance_ms", 30_000)),
         floor=matrix.analyze.get("floor"),
         batches=bool(matrix.analyze.get("batches", False)),

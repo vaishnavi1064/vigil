@@ -73,6 +73,7 @@ _TOP_LEVEL = {
     "grid",
     "score",
     "analyze",
+    "sweep",
 }
 _MODE_LABEL = {DeliveryMode.EXACTLY_ONCE.value: "eo", DeliveryMode.AT_LEAST_ONCE.value: "alo"}
 
@@ -152,6 +153,14 @@ class Matrix:
     score: dict
     analyze: dict
     source: Path | None = None
+    # ADR-071's one-at-a-time CAAS sweep, read by `analyze` under `grid: sensitivity`.
+    sweep: dict | None = None
+
+    @property
+    def results_name(self) -> str:
+        """The results directory. A sweep that reuses another matrix's runs carries that
+        matrix's name, so `analyze.out` keeps it from overwriting that matrix's results."""
+        return self.analyze.get("out") or self.name
 
     def runs(self) -> list[Condition]:
         """Every Stage-1 run in execution order: per repeat, references first (a derived
@@ -289,6 +298,17 @@ def build_matrix(spec: dict) -> Matrix:
                 if name in conditions and conditions[name].as_config() != condition.as_config():
                     raise ValueError(f"two grid cells are both named {name!r}")
                 conditions[name] = condition
+    analyze = spec.get("analyze") or {}
+    out = analyze.get("out")
+    if out is not None and (not isinstance(out, str) or not out or "/" in out or "\\" in out):
+        raise ValueError(f"analyze.out names a directory under results/, not {out!r}")
+    sweep = spec.get("sweep")
+    if sweep is not None:
+        from vigil.caas.sweeps import sensitivity_grid
+
+        sensitivity_grid(sweep)  # an unknown CAAS setting fails here, not after scoring
+    if analyze.get("grid") == "sensitivity" and not sweep:
+        raise ValueError("analyze.grid is sensitivity, but the matrix has no sweep")
     return Matrix(
         name=spec["name"],
         seed=int(spec.get("seed", 0)),
@@ -296,7 +316,8 @@ def build_matrix(spec: dict) -> Matrix:
         references=references,
         conditions=list(conditions.values()),
         score=spec.get("score") or {},
-        analyze=spec.get("analyze") or {},
+        analyze=analyze,
+        sweep=sweep,
     )
 
 

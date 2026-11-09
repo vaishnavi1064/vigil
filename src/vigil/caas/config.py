@@ -117,6 +117,26 @@ class CAASConfig:
     def point_scoring_params(self) -> dict:
         return {k: getattr(self, k) for k in self.POINT_SCORING_SETTINGS}
 
+    def point_reads(self) -> dict:
+        """Every setting that can change a point-level decision. Trailing completeness is
+        recorded on every row but enters only P2's threshold, so with P2 off its span, its
+        warm-up, `kappa` and `w_missing` change nothing for a RAW detector -- nor does any
+        window-only setting. The sensitivity table labels such settings "no effect"."""
+        reads = {
+            "point_provisional": self.point_provisional,
+            "point_trailing": self.point_trailing,
+            "point_protect": self.point_protect,
+            "horizon_ms": self.horizon_ms,
+        }
+        if self.point_trailing:
+            reads |= {
+                "kappa": self.kappa,
+                "w_missing": self.w_missing,
+                "point_trailing_n": self.point_trailing_n,
+                "point_cadence_warmup": self.point_cadence_warmup,
+            }
+        return reads
+
     @property
     def label(self) -> str:
         # v2's switches have their own letters, K (cadence, A) and L (late penalty, C), so a v1

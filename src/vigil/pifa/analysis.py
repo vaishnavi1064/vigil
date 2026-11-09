@@ -17,6 +17,8 @@ Outputs, under `--out`:
   paired.csv           CAAS against each baseline, paired by series
   effect.csv           with a floor condition named: every condition's pipeline-induced errors
                        against the floor's, per detector and mitigation, paired by series
+  sensitivity.csv      under `--grid sensitivity`: the whole sweep table per input level, with
+                       the setting ADR-071's rule chooses marked (`sensitivity_table`)
 
 Every per-series and summary row carries a `status`, and only `ok` rows enter the paired,
 floor, Pareto and cost tables. A point-level (RAW) detector under CAAS is decided by
@@ -179,31 +181,36 @@ def decision_settings(
         candidates = v2_grid()
     else:
         candidates = [CAASConfig().as_dict()]
-    switches = (
-        "provisional",
-        "adaptive",
-        "protect",
-        "point_provisional",
-        "point_trailing",
-        "point_protect",
-        "expected_from_cadence",
-        "late_penalty_only_incomplete",
-    )
     out = []
     for c in candidates:
         config = CAASConfig(**c)
         scored = config.point_scoring_params() if points else config.scoring_params()
         if scored != scoring:
             continue
-        changed = [
-            f"{k}{v}"
-            for k, v in sorted(c.items())
-            if CAASConfig().as_dict()[k] != v and k not in switches
-        ]
-        suffix = ("-" + "-".join(changed)) if changed else ""
-        label = config.point_label if points else config.label
-        out.append((f"{label}{suffix}", config))
+        out.append((setting_label(c, points), config))
     return out
+
+
+_SWITCHES = (
+    "provisional",
+    "adaptive",
+    "protect",
+    "point_provisional",
+    "point_trailing",
+    "point_protect",
+    "expected_from_cadence",
+    "late_penalty_only_incomplete",
+)
+
+
+def setting_label(c: dict, points: bool) -> str:
+    """A CAAS setting's name: its switch letters, then every non-switch value that differs
+    from the defaults (`caas-PASK-kappa2.0`)."""
+    config = CAASConfig(**c)
+    default = CAASConfig().as_dict()
+    changed = [f"{k}{v}" for k, v in sorted(c.items()) if default[k] != v and k not in _SWITCHES]
+    suffix = ("-" + "-".join(changed)) if changed else ""
+    return (config.point_label if points else config.label) + suffix
 
 
 def units_for(rows: list[dict], tau: float, config: CAASConfig | None):
@@ -306,6 +313,8 @@ def analyze(
     _write_csv(mitigation_cost(per_series), out / "mitigation_cost.csv")
     if floor:
         _write_csv(against_floor(per_series, floor), out / "effect.csv")
+    if grid == "sensitivity":
+        _write_csv(sensitivity_table(per_series, sweep or {}), out / "sensitivity.csv")
     return {"series_rows": len(per_series), "summary_rows": len(summary)}
 
 
@@ -466,6 +475,120 @@ def default_caas_label(detector: str) -> str:
     if build_detector(detector).level is InputLevel.RAW:
         return CAASConfig().point_label
     return CAASConfig().label
+
+
+def caas_level(detector: str) -> str:
+    """Which CAAS a detector takes, and so which sensitivity choice it enters (ADR-071 as
+    amended 2026-11-09): `point` for a RAW detector, `window` for every other."""
+    return "point" if build_detector(detector).level is InputLevel.RAW else "window"
+
+
+def _overlap(a: dict, b: dict) -> bool:
+    return a["errors_ci_low"] <= b["errors_ci_high"] and b["errors_ci_low"] <= a["errors_ci_high"]
+
+
+def sensitivity_table(per_series: list[dict], sweep: dict) -> list[dict]:
+    """ADR-071's selection rule, one choice per input level (amended 2026-11-09).
+
+    Per setting: pipeline-induced errors (false alarms plus missed anomalies) summed per series
+    over every faulted and floor run and, at window level, over both window detectors; their
+    total with a bootstrap 95 % interval over series; and the median, over (run, detector,
+    series) cells, of each cell's median time to a confirmed alert. The default is kept
+    whenever its error interval overlaps the best setting's; otherwise, among the settings
+    whose intervals overlap the best's, the one with the smallest median time to confirm.
+
+    A setting is eligible only with every cell the level has and a live effect. At point level
+    a setting that changes nothing the point path reads is "no effect": its numbers equal the
+    default's by construction, so they are reported and never chosen.
+    """
+    grid = sensitivity_grid(sweep)
+    settings: dict[tuple[str, str], CAASConfig] = {}
+    for level in ("window", "point"):
+        for c in grid:
+            settings[(level, setting_label(c, level == "point"))] = CAASConfig(**c)
+    errors: dict[tuple[str, str], dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    cells: dict[tuple[str, str], set] = defaultdict(set)
+    delays: dict[tuple[str, str], list[float]] = defaultdict(list)
+    for r in per_series:
+        if not _ok(r) or r.get("is_reference") in (True, "True"):
+            continue
+        key = (caas_level(r["detector"]), r["mitigation"])
+        e = pipeline_errors(r)
+        if key not in settings or e is None:
+            continue
+        errors[key][r["series_id"]] += e
+        cells[key].add((r["run_id"], r["detector"], r["series_id"]))
+        d = _num(r.get("time_to_confirmed_alert_ms"))
+        if d is not None:
+            delays[key].append(d)
+
+    default = CAASConfig()
+    out: list[dict] = []
+    for level in ("window", "point"):
+        keys = [k for k in settings if k[0] == level]
+        if not any(cells[k] for k in keys):
+            continue
+        expected = set().union(*(cells[k] for k in keys))
+        rows = []
+        for key in keys:
+            config = settings[key]
+            if config == default:
+                effect = "default"
+            elif level == "point" and config.point_reads() == default.point_reads():
+                effect = "no effect"
+            else:
+                effect = "live"
+            per = errors[key]
+            values = [per[s] for s in sorted(per)]
+            n = len(values)
+            _, lo, hi = bootstrap_ci(values) if values else (math.nan, math.nan, math.nan)
+            rows.append(
+                {
+                    "level": level,
+                    "setting": key[1],
+                    "effect": effect,
+                    "status": OK if cells[key] == expected else "incomplete",
+                    "cells": len(cells[key]),
+                    "series": n,
+                    "errors_total": sum(values),
+                    "errors_ci_low": lo * n,
+                    "errors_ci_high": hi * n,
+                    "median_time_to_confirmed_alert_ms": (
+                        statistics.median(delays[key]) if delays[key] else None
+                    ),
+                    "overlaps_best": None,
+                    "chosen": False,
+                    "reason": "",
+                }
+            )
+        eligible = [r for r in rows if r["status"] == OK and r["effect"] != "no effect"]
+        base = next((r for r in eligible if r["effect"] == "default"), None)
+        if base is None:
+            for r in rows:
+                r["reason"] = "no choice: the default setting has no complete cells"
+            out += rows
+            continue
+        best = min(eligible, key=lambda r: (r["errors_total"], r is not base, r["setting"]))
+        for r in eligible:
+            r["overlaps_best"] = _overlap(r, best)
+        if base["overlaps_best"]:
+            chosen = base
+            chosen["reason"] = "the default's error interval overlaps the best setting's"
+        else:
+            candidates = [r for r in eligible if r["overlaps_best"]]
+
+            def by_delay(r):
+                t = r["median_time_to_confirmed_alert_ms"]
+                return (t is None, t if t is not None else 0.0, r["errors_total"], r["setting"])
+
+            chosen = min(candidates, key=by_delay)
+            chosen["reason"] = (
+                "the default's error interval does not overlap the best's; smallest median "
+                "time to confirm among the settings whose intervals do"
+            )
+        chosen["chosen"] = True
+        out += rows
+    return out
 
 
 def paired(per_series: list[dict], *, family: str = "baselines") -> list[dict]:
