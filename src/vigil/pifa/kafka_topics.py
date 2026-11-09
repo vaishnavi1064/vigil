@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import Counter
 
 from confluent_kafka import KafkaError, KafkaException
 from confluent_kafka.admin import AdminClient, NewTopic
@@ -93,19 +94,41 @@ def _settled_end_offsets(bootstrap: str, topic: str, group: str, deadline: float
     returned are the broker's, and the caller still refuses any that are not 0.
     """
     delay = 0.1
+    # Each refusal is logged with its reason, and the total once the probe answers, so a run
+    # that waited for its leaders says so (ADR-083's build list).
+    retries: Counter[str] = Counter()
     while True:
         try:
-            return end_offsets(bootstrap, topic, group)
+            offsets = end_offsets(bootstrap, topic, group)
         except KafkaException as exc:
             error = exc.args[0]
             if error.code() not in _SETTLING:
                 raise
+            retries[error.name()] += 1
             if time.monotonic() >= deadline:
                 raise RunTopicsError(
-                    f"{topic}: partition leaders not settled by the deadline ({error.name()})"
+                    f"{topic}: partition leaders not settled by the deadline ({error.name()}, "
+                    f"{retries.total()} retries)"
                 ) from exc
+            log.info(
+                "%s: probe refused (%s), retry %d in %.1f s",
+                topic,
+                error.name(),
+                retries.total(),
+                delay,
+            )
             time.sleep(delay)
             delay = min(delay * 2, 2.0)
+            continue
+        if retries:
+            reasons = ", ".join(f"{name} x{n}" for name, n in sorted(retries.items()))
+            log.info(
+                "%s: partition leaders settled after %d retries (%s)",
+                topic,
+                retries.total(),
+                reasons,
+            )
+        return offsets
 
 
 def create_topics(bootstrap: str, topics: list[str], partitions: int) -> None:

@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from vigil.delivery import DeliveryMode
 from vigil.pifa.datasets import anchor_now
@@ -48,12 +49,14 @@ from vigil.pifa.injectors import (
 )
 from vigil.pifa.inputs import read_windows, write_windows
 from vigil.pifa.observe import read_observations, write_observations
-from vigil.pifa.pipeline_run import PipelineRunConfig, run_through_pipeline
 from vigil.pifa.replay import write_ground_truth
 from vigil.pifa.run_meta import collect, config_hash, git_state, now_iso, write
 from vigil.pifa.signals import compute_signals
 from vigil.pifa.streams import clean_stream, write_stream_tables
 from vigil.pifa.traces import FaultTrace, UpstreamCrashInjector, apply_pipeline_crash
+
+if TYPE_CHECKING:
+    from vigil.pifa.pipeline_run import PipelineRunConfig
 
 SLIDE_MS = 10_000
 
@@ -161,6 +164,10 @@ def build_injectors(
 
 
 def _pipeline_config(condition: Condition) -> PipelineRunConfig:
+    # Imported here, not at the top: the pipeline modules need the Kafka client, and Stage 2
+    # imports this module on Explorer for its condition and reference logic only.
+    from vigil.pifa.pipeline_run import PipelineRunConfig
+
     p = dict(condition.pipeline)
     return PipelineRunConfig(
         run_id=condition.run_id,
@@ -219,6 +226,8 @@ def run_condition(condition: Condition, *, out_root: Path, bootstrap: str, parti
         clean_schedule(stream.readings, stream.sources.get), injectors, seed=condition.run_seed
     )
     write_ground_truth(result, run_dir)
+    from vigil.pifa.pipeline_run import run_through_pipeline
+
     config = _pipeline_config(condition)
     run, _ = run_through_pipeline(
         result.schedule, config, bootstrap=bootstrap, partitions=partitions, out_dir=run_dir

@@ -29,3 +29,7 @@ pandas==3.0.6
 pyarrow==26.0.0
 scipy==1.18.1
 pyyaml==6.0.3
+# The Kafka client, as on the laptop that runs Stage 1. Stage 2 no longer imports it (the
+# pipeline modules are imported lazily), but the environment was installed with it by hand
+# before; pinned so the two environments name the same version.
+confluent-kafka==2.15.0

@@ -164,3 +164,24 @@ def test_task_indices_become_a_slurm_array_spec():
         "zscore-point": "7-13",
         "chronos-bolt-tiny": "14-20",
     }
+
+
+def test_the_matrix_and_the_analysis_import_without_confluent_kafka():
+    # Stage 2 runs on Explorer, where the Kafka client is not needed: it imports the matrix and
+    # the analysis for their condition and reference logic only (ADR-083's build list).
+    import subprocess
+    import sys
+
+    code = "\n".join(
+        [
+            "import sys",
+            "for m in ('confluent_kafka', 'confluent_kafka.admin'):",
+            "    sys.modules[m] = None",
+            "import vigil.pifa.matrix, vigil.pifa.analysis, vigil.pifa.scoring.runner",
+            "from vigil.pifa.stage1 import reference_of",
+            "print('imported')",
+        ]
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "imported"

@@ -314,6 +314,30 @@ def test_a_probe_refused_while_partition_leaders_settle_is_retried_until_it_answ
     assert calls == [first] * 3 + rest  # two refusals, then one answer per topic
 
 
+def test_the_probe_logs_each_retry_and_how_many_it_took(broker, monkeypatch, caplog):
+    fake = broker()
+    refuse_first(
+        fake,
+        monkeypatch,
+        [
+            not_settled(KafkaError.NOT_LEADER_FOR_PARTITION),
+            not_settled(KafkaError.UNKNOWN_TOPIC_OR_PART),
+            not_settled(KafkaError.NOT_LEADER_FOR_PARTITION),
+        ],
+    )
+    with caplog.at_level("INFO", logger=kafka_topics.log.name):
+        assert recreate_topics("b", RUN_TOPICS) == []
+    first, *_ = RUN_TOPICS
+    retries = [r.getMessage() for r in caplog.records if "retry" in r.getMessage()]
+    assert len(retries) == 3 and all(first in m for m in retries)
+    assert "NOT_LEADER_FOR_PARTITION" in retries[0] and "UNKNOWN_TOPIC_OR_PART" in retries[1]
+    settled = [r.getMessage() for r in caplog.records if "settled after" in r.getMessage()]
+    assert settled == [
+        f"{first}: partition leaders settled after 3 retries "
+        "(NOT_LEADER_FOR_PARTITION x2, UNKNOWN_TOPIC_OR_PART x1)"
+    ]
+
+
 def test_waiting_for_leaders_does_not_let_a_topic_with_records_through(broker, monkeypatch):
     fake = broker(end_offset=17)
     refuse_first(fake, monkeypatch, [not_settled(KafkaError.NOT_LEADER_FOR_PARTITION)])
