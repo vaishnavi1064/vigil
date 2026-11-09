@@ -622,6 +622,10 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
+| 2026-11-08 | `ccd90e2` | **`full.yaml` committed as a DRAFT** (not frozen, not run): ADR-083's matrix on the 60 Eva series, R = 2, mitigations by input level, `shards: 3`, the floor per late policy. `run_matrix.py plan`: 14 conditions x 2 repeats, 34 Stage-1 runs (32 through the pipeline, 2 derived), 30 (detector, mitigation) pairs as 90 array tasks. Full suite with Docker after the four build-list commits: 1,070 passed. |
+| 2026-11-08 | `cd6293c`, `c73d86c` | **ADR-083's Holm families in the analysis.** (a) `against_floor` takes a floor per late policy, with each policy its own Holm family. (b) `paired()` keeps RQ4 (CAAS against the baselines only) and the ablation (CAAS against its own variants) apart; a new `oneoff` grid gives the window ablation, C = 5, and the point ablation, C = 7; zscore-point's RQ4 family is 6. (c) `pool_batches` behind a `batches` flag, for the gate's fallback. Six new tests fail on the old code; one existing test drops a CAAS variant from RQ4's family. METRICS.md section 9 follows in `c73d86c`: `cd6293c`'s message claimed it, but that edit had been left out. |
+| 2026-11-08 | `78fdbba` | **Matrix mitigations per input level** (`aggregate`, `sequence`, `raw`); a level without a list fails loudly. With ADR-083's lists a draft plans 30 pairs, with no `point-reorder` on a window detector and none of the three collapsed mitigations for zscore-point. The new tests fail on the old code. |
+| 2026-11-08 | `312dac2` | **Small fixes.** `stage1` imports the pipeline modules lazily, so the matrix, analysis and runner import without `confluent_kafka`; the client is pinned at 2.15.0 in `requirements-bench.txt`. The pre-run topic probe logs each retry with its reason, and the total per reason. Both new tests fail on the old code. |
 | 2026-11-08 | `3b1e594` | **ADR-083 amended for ADR-084's result; ADR-084 items 3-4 ticked.** The default window CAAS is `caas-PASK`. The Eva window ablation is all on (P, A, S, v2-A) against each single component off plus all off (C = 5). Three window-CAAS scoring directories per detector, so the Stage-2 tasks (30) and the cost are unchanged. ADR-079's item 7 is superseded (A only). |
 | 2026-11-08 | `df84516` | **CAAS v2's A on by default, C off;** default window label `caas-PASK`. Tests that assumed v1's defaults now pin v1 with A off; the golden test still reproduces the pre-ADR-079 rows, alerts and directory with A off. Full suite with Docker: 1,058 passed. |
 | 2026-11-08 | `308e458` | **CAAS v2-A alone ENTERS FREEZE** on its fresh test (ADR-084), all four parts for both window detectors. Stall-run sums of E: 56 vs 119 (zscore) and 56 vs 128 (chronos-bolt-tiny). No condition worse; 0 anomalies added to the misses. `analyze.py` matches all 64 cells. C raised E again. |
@@ -885,25 +889,26 @@ and verified (section 0 has the evidence); everything else is PLANNED, not built
    - The Task 2 coefficient fix is **DEFERRED** (ADR-083).
    - A CALM-style buffer and organic backpressure stay PLANNED; neither is on ADR-083's
      pre-freeze list.
-5. **(e) NEXT: the rest of ADR-083's build list, before the freeze** -- PLANNED, none of it
-   built:
-   - **Small fixes:** make the `confluent_kafka` import lazy and pin it in
-     `requirements-bench.txt` (Stage 2 imports it through `matrix` -> `stage1` ->
-     `pipeline_run`); log the pre-run probe's retries.
-   - **Per-level mitigation lists** in the matrix `score` section, so `point-reorder` runs only
-     for RAW detectors and zscore-point skips the three mitigations that equal `none`.
-   - **The three analysis changes:**
-     - a floor per late policy, with a Holm family per block;
-     - an ablation family limited to CAAS variants, with the one-off window grid (all on;
-       P, A, S and v2-A each off; all off);
-     - a floor matched per batch, only if the throughput gate fails.
-   - **The Tuning sensitivity sweep (ADR-071):** `configs/sensitivity.yaml` rewritten for
-     the matrix's detectors, with point-level `horizon_ms` added; the defaults stay unless
-     beaten by ADR-071's rule.
-   - **The equivalence check (B-12):** 20x against 1x, before the freeze.
-   - **Then:** tag the frozen commit; run the throughput gate (`gate60.yaml`) at it; commit
-     `full.yaml` with its `plan`; check Explorer's environment; run Eva once (Stage 1 on
-     this laptop, Stage 2 on Explorer).
+5. **(e) ADR-083's build list, before the freeze.**
+   - **DONE (code):**
+     - the small fixes: lazy `confluent_kafka` import, the pin, probe-retry logging
+       (`312dac2`);
+     - per-level mitigation lists (`78fdbba`);
+     - the three analysis changes (`cd6293c`, `c73d86c`);
+     - `full.yaml` as a draft (`ccd90e2`).
+     - Full suite with Docker: 1,070 passed.
+   - **NEXT, PLANNED, none of it run:**
+     - **The Tuning sensitivity sweep (ADR-071):** `configs/sensitivity.yaml` rewritten for
+       the matrix's detectors (zscore, zscore-point, chronos-bolt-tiny) and the current
+       defaults (A on), with point-level `horizon_ms` added; the defaults stay unless
+       beaten by ADR-071's rule.
+     - **The equivalence check (B-12):** 20x against 1x.
+     - **Then:**
+       - tag the frozen commit;
+       - run the throughput gate (`gate60.yaml`) at it;
+       - commit `full.yaml` at it, with its `plan`;
+       - check Explorer's environment;
+       - run Eva once: Stage 1 on this laptop, Stage 2 on Explorer.
    - **Non-blocking:** why chronos-bolt-tiny under `reader-windows` is ~15x slower per unit.
 6. **(f) Target: PVLDB Vol. 20, EA&B** -- PLANNED. Abstract Feb 25, paper Mar 1, 2027 (dates as
    given by the architect; not checked here).
