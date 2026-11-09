@@ -59,7 +59,8 @@ def test_first_repeat_references_run_once_per_selection_and_speed():
     refs = [c for c in runs if c.name.startswith("reference-")]
     assert len(refs) == 2 and all(c.repeat == 0 for c in refs)
     assert sorted({c.pipeline["speedup"] for c in refs}) == [1, 20]
-    assert len(runs) == 2 + 4 * 5
+    # dup5, late5 and (amendment 2026-11-09) stall10, each at 1x and 20x, share those two.
+    assert len(runs) == 2 + 6 * 5
 
 
 def _spec(**over):
