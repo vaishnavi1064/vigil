@@ -258,7 +258,9 @@ def test_cells_whose_status_is_not_ok_are_left_out_of_the_paired_and_floor_table
 def test_paired_compares_each_detector_against_the_default_caas_of_its_own_level():
     # The CAAS side used to be found by the prefix "caas-PAS": a point-level label never has
     # it, so a RAW detector got no paired rows, and a window-level sensitivity variant listed
-    # first was taken for the default.
+    # first was taken for the default. Under ADR-083 a CAAS variant is not in RQ4's family at all
+    # (`paired` compares the default with the baselines), so the variant must neither be taken
+    # for the default nor appear among the comparisons.
     rows = []
     for s in range(8):
         sid = f"s{s}"
@@ -272,7 +274,6 @@ def test_paired_compares_each_detector_against_the_default_caas_of_its_own_level
     assert set(out) == {
         ("zscore-point", "none"),
         ("zscore-point", "point-reorder"),
-        ("zscore", "caas-PASK-kappa2.0"),
         ("zscore", "none"),
     }
     assert {r["caas"] for r in out.values() if r["detector"] == "zscore-point"} == {"caas-pt-PS"}

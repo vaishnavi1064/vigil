@@ -204,6 +204,7 @@ def analyze(matrix: Matrix, root: Path, figures: bool) -> int:
         grid=matrix.analyze.get("grid", "default"),
         tolerance_ms=int(matrix.analyze.get("tolerance_ms", 30_000)),
         floor=matrix.analyze.get("floor"),
+        batches=bool(matrix.analyze.get("batches", False)),
     )
     print(json.dumps(counts))
     if figures:

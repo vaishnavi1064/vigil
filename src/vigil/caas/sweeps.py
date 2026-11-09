@@ -38,6 +38,16 @@ def v2_grid() -> list[dict]:
     ]
 
 
+def window_oneoff_grid() -> list[dict]:
+    """ADR-083's window ablation on Eva (amended for ADR-084): all on (P, A, S and v2's A, the
+    default), each of those four off alone, and all off -- six settings, five compared with all
+    on. C stays off throughout. Three scoring runs serve them: S on with A on, S on with A off,
+    and S off, whose rows carry both completeness values."""
+    base = CAASConfig().as_dict()
+    off = ("provisional", "adaptive", "protect", "expected_from_cadence")
+    return [base] + [base | {k: False} for k in off] + [base | dict.fromkeys(off, False)]
+
+
 def point_ablation_grid() -> list[dict]:
     """The same for point-level CAAS (ADR-081): all 2^3 combinations of P1, P2 and P3. Only
     P3 changes the scores, so the eight need two scoring runs."""

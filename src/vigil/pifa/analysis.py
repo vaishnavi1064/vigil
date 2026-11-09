@@ -35,7 +35,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from vigil.caas.config import CAASConfig
-from vigil.caas.sweeps import ablation_grid, point_ablation_grid, sensitivity_grid, v2_grid
+from vigil.caas.sweeps import (
+    ablation_grid,
+    point_ablation_grid,
+    sensitivity_grid,
+    v2_grid,
+    window_oneoff_grid,
+)
 from vigil.pifa.alerting import baseline_units, caas_units, effective_scores, suppressed_spans
 from vigil.pifa.export import read_table
 from vigil.pifa.inputs import InputLevel
@@ -163,6 +169,9 @@ def decision_settings(
     points = meta.get("level") == "raw"
     if grid == "ablation":
         candidates = point_ablation_grid() if points else ablation_grid()
+    elif grid == "oneoff":
+        # ADR-083's ablation on Eva: windows one component off at a time; points the 2^3 grid.
+        candidates = point_ablation_grid() if points else window_oneoff_grid()
     elif grid == "sensitivity":
         candidates = sensitivity_grid(sweep or {})
     elif grid == "caas-v2" and not points:
@@ -211,7 +220,8 @@ def analyze(
     grid: str = "default",
     sweep: dict | None = None,
     tolerance_ms: int = WINDOW_MS,
-    floor: str | None = None,
+    floor: str | dict[str, str] | None = None,
+    batches: bool = False,
 ) -> dict[str, int]:
     runs = index_runs(runs_root)
     out.mkdir(parents=True, exist_ok=True)
@@ -284,12 +294,15 @@ def analyze(
                             window_ms=WINDOW_MS,
                         )
                         per_series.append({**identity, "status": OK, **m.as_dict()})
+    if batches:
+        per_series = pool_batches(per_series)
     _write_csv(per_series, out / "per_series.csv")
     summary = summarise(per_series)
     _write_csv(summary, out / "summary.csv")
     _write_csv(repeat_spread(summary), out / "repeats.csv")
     _write_csv(pareto(summary), out / "pareto.csv")
-    _write_csv(paired(per_series), out / "paired.csv")
+    family = "ablation" if grid in ("ablation", "oneoff") else "baselines"
+    _write_csv(paired(per_series, family=family), out / "paired.csv")
     _write_csv(mitigation_cost(per_series), out / "mitigation_cost.csv")
     if floor:
         _write_csv(against_floor(per_series, floor), out / "effect.csv")
@@ -455,9 +468,12 @@ def default_caas_label(detector: str) -> str:
     return CAASConfig().label
 
 
-def paired(per_series: list[dict]) -> list[dict]:
-    """CAAS (all components on, at the detector's level) against every other setting, paired
-    by series.
+def paired(per_series: list[dict], *, family: str = "baselines") -> list[dict]:
+    """CAAS (all components on, at the detector's level) against the other settings of its Holm
+    family, paired by series (ADR-083 section 3):
+
+      baselines   RQ4: every setting that is not a CAAS variant;
+      ablation    the CAAS variants of the detector's own level, and nothing else.
 
     Repeats are averaged per series first: the series is the unit of independence (ADR-073),
     and testing each repeat separately would multiply small tests of one question.
@@ -477,8 +493,18 @@ def paired(per_series: list[dict]) -> list[dict]:
         if caas not in by_mitigation:
             continue
         group_start = len(out)
+        point = caas.startswith("caas-pt-")
         for other, values in sorted(by_mitigation.items()):
             if other == caas:
+                continue
+            variant = (
+                other.startswith("caas-pt-")
+                if point
+                else (other.startswith("caas-") and not other.startswith("caas-pt-"))
+            )
+            if family == "baselines" and other.startswith("caas-"):
+                continue
+            if family == "ablation" and not variant:
                 continue
             shared = sorted(set(values) & set(by_mitigation[caas]))
             diff, p, (lo, hi) = paired_test(
@@ -503,7 +529,7 @@ def paired(per_series: list[dict]) -> list[dict]:
     return out
 
 
-def against_floor(per_series: list[dict], floor: str) -> list[dict]:
+def against_floor(per_series: list[dict], floor: str | dict[str, str]) -> list[dict]:
     """Is a condition's pipeline-induced error more than the pipeline's own run-to-run noise?
 
     The floor is a faultless condition run exactly as the faulted ones are, so its "pipeline-
@@ -511,50 +537,86 @@ def against_floor(per_series: list[dict], floor: str) -> list[dict]:
     mitigation, each condition's errors are averaged over repeats per series, set against the
     floor's, and tested by the paired sign-flip test over series (the unit of independence,
     ADR-073), Holm-corrected within each (detector, mitigation) family.
+
+    `floor` is one condition, or one per late policy (ADR-083): then each condition is set
+    against the floor of its own late policy, and each late-policy block is its own Holm
+    family, so a secondary block never enters the primary family's correction.
     """
+    per_policy = isinstance(floor, dict)
+    floors = floor if per_policy else {None: floor}
     by_series: dict[tuple, list[float]] = defaultdict(list)
+    block_of: dict[str, str | None] = {}
     for r in per_series:
         err = pipeline_errors(r)
         if r["is_reference"] or not _ok(r) or err is None:
             continue
         by_series[(r["condition"], r["detector"], r["mitigation"], r["series_id"])].append(err)
+        block_of[r["condition"]] = r.get("late_policy") if per_policy else None
     means = {k: statistics.fmean(v) for k, v in by_series.items()}
     families: dict[tuple, set[str]] = defaultdict(set)
     for condition, detector, mitigation, _ in means:
-        if condition != floor:
-            families[(detector, mitigation)].add(condition)
+        block = block_of[condition]
+        if block in floors and condition not in floors.values():
+            families[(detector, mitigation, block)].add(condition)
     out = []
-    for (detector, mitigation), conditions in sorted(families.items()):
+    for (detector, mitigation, block), conditions in sorted(
+        families.items(), key=lambda kv: tuple(str(x) for x in kv[0])
+    ):
+        floor_c = floors[block]
         start = len(out)
         for condition in sorted(conditions):
             shared = sorted(
                 sid
                 for (c, d, m, sid) in means
                 if (c, d, m) == (condition, detector, mitigation)
-                and (floor, detector, mitigation, sid) in means
+                and (floor_c, detector, mitigation, sid) in means
             )
             if not shared:
                 continue
             a = [means[(condition, detector, mitigation, s)] for s in shared]
-            b = [means[(floor, detector, mitigation, s)] for s in shared]
+            b = [means[(floor_c, detector, mitigation, s)] for s in shared]
             diff, p, (lo, hi) = paired_test(a, b)
-            out.append(
-                {
-                    "condition": condition,
-                    "floor": floor,
-                    "detector": detector,
-                    "mitigation": mitigation,
-                    "series": len(shared),
-                    "errors_per_series": statistics.fmean(a),
-                    "floor_errors_per_series": statistics.fmean(b),
-                    "excess_over_floor": diff,
-                    "ci_low": lo,
-                    "ci_high": hi,
-                    "p_value": p,
-                }
-            )
+            row = {"block": block} if per_policy else {}
+            row |= {
+                "condition": condition,
+                "floor": floor_c,
+                "detector": detector,
+                "mitigation": mitigation,
+                "series": len(shared),
+                "errors_per_series": statistics.fmean(a),
+                "floor_errors_per_series": statistics.fmean(b),
+                "excess_over_floor": diff,
+                "ci_low": lo,
+                "ci_high": hi,
+                "p_value": p,
+            }
+            out.append(row)
         for row, p_adj in zip(out[start:], holm([r["p_value"] for r in out[start:]]), strict=True):
             row["p_holm"] = p_adj
+    return out
+
+
+def pool_batches(per_series: list[dict]) -> list[dict]:
+    """The throughput gate's fallback (ADR-080, ADR-083): the series run in batches, each batch
+    a data selection with its own reference and floor. Every non-reference condition is pooled
+    back into one, its name without the batch's data key (`b2-dup5-eo` becomes `dup5-eo`, batch
+    `b2`), so the per-series analysis is unchanged and each series meets its own batch's floor.
+    A series found in two batches under one condition would be counted twice, and is refused.
+    """
+    out, seen = [], {}
+    for r in per_series:
+        if r["is_reference"] in (True, "True"):
+            out.append(r)
+            continue
+        batch, _, condition = r["condition"].partition("-")
+        if not condition:
+            raise ValueError(f"condition {r['condition']!r} names no batch")
+        key = (condition, r["detector"], r["mitigation"], r["series_id"], r["repeat"])
+        if seen.setdefault(key, batch) != batch:
+            raise ValueError(
+                f"series {r['series_id']} is in batches {seen[key]} and {batch} of {condition}"
+            )
+        out.append(r | {"condition": condition, "batch": batch})
     return out
 
 

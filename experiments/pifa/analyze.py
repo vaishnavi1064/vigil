@@ -6,7 +6,8 @@
 
 `--grid ablation` expands every CAAS scoring run into the eight ablation settings;
 `--grid sensitivity --sweep-config configs/sensitivity.yaml` into the sweep; `--grid caas-v2`
-into CAAS v2's {A} x {C} validation settings (ADR-079). Definitions are in
+into CAAS v2's {A} x {C} validation settings (ADR-079); `--grid oneoff` into ADR-083's
+ablation (windows one component off at a time, points the 2^3 grid). Definitions are in
 METRICS.md. Thresholds must already be calibrated on each reference run (calibrate.py).
 """
 
@@ -32,11 +33,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--scores", type=Path, default=HERE / "scores")
     p.add_argument("--out", type=Path, default=HERE / "results" / "analysis")
     p.add_argument(
-        "--grid", choices=("default", "ablation", "sensitivity", "caas-v2"), default="default"
+        "--grid",
+        choices=("default", "ablation", "oneoff", "sensitivity", "caas-v2"),
+        default="default",
     )
     p.add_argument("--sweep-config", type=Path, default=HERE / "configs" / "sensitivity.yaml")
     p.add_argument("--tolerance-ms", type=int, default=30_000)
     p.add_argument("--floor", help="a faultless condition to test every other one against")
+    p.add_argument(
+        "--batches",
+        action="store_true",
+        help="pool batch-run conditions back into one, each series against its batch's floor",
+    )
     p.add_argument("--figures", action="store_true", help="also draw the figures")
     args = p.parse_args(argv)
     sweep = None
@@ -50,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
         sweep=sweep,
         tolerance_ms=args.tolerance_ms,
         floor=args.floor,
+        batches=args.batches,
     )
     print(json.dumps(counts))
     if args.figures:
