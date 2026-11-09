@@ -416,9 +416,30 @@ series; v1 = A off C off, K = A only (the judged v2), L = C only, KL = A and C):
   `experiments/pifa/scores/caas_v2a_fresh/`; the cross-check's tables are in the session
   scratchpad.
 
+### Equivalence check (B-12), Stage 1 (2026-11-08/09): DONE, not scored
+
+`configs/equivalence.yaml` was checked against `55c6747` before any run and left unchanged:
+the protocol's three series are still the only pilot series whose training span and first
+anomaly lie inside 1,800 points; the dup5 and late5 templates are `full.yaml`'s; exactly-once,
+`drop` and 20x are its primary block; at 1x the job gets its live processing-time constants
+(checkpoint 10 s, idle 30 s, watermark 200 ms, bundle 1 s), at 20x 500 / 1,500 / 10 / 50 ms with
+no floor binding; `equivalence_check.py` reads only columns today's exports carry.
+
+- **Stage 1** at `55c6747`: 22 of 22 runs (2 references, 4 conditions x 5 repeats), 1x runs
+  1,858-1,870 s, 20x runs 134-145 s. Every run observed exactly its sends (5,021, or 5,272
+  under dup5), 0 restores, job RUNNING at the end, producer at most 121 ms behind schedule.
+- **Two infrastructure failures, both host suspends, both runs redone** (error log #27). The
+  discarded runs and their notes are in `runs/_discarded/equivalence-attempt-{1,2}/`:
+  - `u3-dup5-1x-r0`: Modern Standby on the idle timeout, 20:04-20:26.
+  - `u3-late5-1x-r4`: critical battery at 01:52, hibernate until 09:13.
+- **Not yet scored, calibrated or analysed.** Scoring `zscore/none` is one task.
+- **Open, for the architect:** the check covers dup and late only, so stalls in `full.yaml`
+  rest on ADR-058's argument. A count with zero spread across the 1x repeats has a margin of 0,
+  so any spread at 20x fails it.
+
 ### Open, not started
 
-The equivalence check (B-12); `full.yaml` and `multisensor.yaml` (neither exists); ADR-079
+`full.yaml` and `multisensor.yaml` (neither exists); ADR-079
 (Proposed); the confluent-kafka bug. **Point-level CAAS: P1 + P3 is the default and EARNS on
 fresh Tuning series (above); stall gaps for point detectors are open; P2 is a negative result;
 nothing has been evaluated on Eva.** The pilot's old point-CAAS directories need re-scoring or
@@ -622,6 +643,7 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
+| 2026-11-09 | (this commit) | **Equivalence check (B-12): Stage 1 done at `55c6747`, not scored.** 22 of 22 runs, each observing exactly its sends, 0 restores. Two runs were lost to host suspends (idle standby; then a critical battery) and redone; the discarded runs are kept with notes. `equivalence.yaml` unchanged; checked against today's code before any run. |
 | 2026-11-08 | `ccd90e2` | **`full.yaml` committed as a DRAFT** (not frozen, not run): ADR-083's matrix on the 60 Eva series, R = 2, mitigations by input level, `shards: 3`, the floor per late policy. `run_matrix.py plan`: 14 conditions x 2 repeats, 34 Stage-1 runs (32 through the pipeline, 2 derived), 30 (detector, mitigation) pairs as 90 array tasks. Full suite with Docker after the four build-list commits: 1,070 passed. |
 | 2026-11-08 | `cd6293c`, `c73d86c` | **ADR-083's Holm families in the analysis.** (a) `against_floor` takes a floor per late policy, with each policy its own Holm family. (b) `paired()` keeps RQ4 (CAAS against the baselines only) and the ablation (CAAS against its own variants) apart; a new `oneoff` grid gives the window ablation, C = 5, and the point ablation, C = 7; zscore-point's RQ4 family is 6. (c) `pool_batches` behind a `batches` flag, for the gate's fallback. Six new tests fail on the old code; one existing test drops a CAAS variant from RQ4's family. METRICS.md section 9 follows in `c73d86c`: `cd6293c`'s message claimed it, but that edit had been left out. |
 | 2026-11-08 | `78fdbba` | **Matrix mitigations per input level** (`aggregate`, `sequence`, `raw`); a level without a list fails loudly. With ADR-083's lists a draft plans 30 pairs, with no `point-reorder` on a window detector and none of the three collapsed mitigations for zscore-point. The new tests fail on the old code. |
@@ -760,6 +782,7 @@ is not hit twice.
 | 25 | Detection delay reported 0 for a detector that never fired | It re-derived its alarm set by thresholding with `>=`, so a constant-scoring detector alarmed on every point. | Share one alarmed mask between the budgeted score and the delay measurement. |
 | 26 | Conditioning v1 returned `isolated` zero times out of 79 episodes and suppressed every real fault in a quiet deploy window | Corroboration asked whether in-scope siblings were flagged anywhere in the same 30 s window. At realistic density two are, by coincidence, so the criterion stopped discriminating. | Require **synchrony**: siblings must have started within ~5 s, because a deploy artifact is simultaneous across its scope and independent faults are not. Both measurements published. |
 | 15 | Every window of a replay graded `critical` | Lag is measured against the wall clock, so replaying a topic recorded minutes ago honestly reports minutes of lag. True, but it is a fact about the data's age, not a live disturbance -- and it would have made conditioning suppress everything. | Added `--ignore-lag` for replays and benchmarks; live runs still grade on lag. The measurement stays in the record either way; only the severity judgement changes. |
+| 27 | Two 1x equivalence runs failed `check_complete` (4,773 of 5,272 and 4,263 of 5,021 observations), producer up to 26,450 s behind schedule | The host was suspended mid-run: Modern Standby on the idle timeout (20:04-20:26), then a critical-battery sleep and hibernate (01:52-09:13). A 1x run is 31 min of wall clock, so an idle timeout lands inside it. Not a pipeline fault: the runner refused the runs as designed and nothing was exported. | Failed runs moved to `runs/_discarded/` with notes and redone. Long runs now hold a keep-awake request (`SetThreadExecutionState`, system and display required) for the life of the Stage 1 process. That cannot override a critical battery or a closed lid, so an overnight run must also be on mains power. |
 
 ---
 
