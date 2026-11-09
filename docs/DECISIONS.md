@@ -726,7 +726,7 @@ Flag a slide-grid window that should have fired by the watermark but did not.
    - the result in `docs/PROGRESS.md`.
 5. [x] Task 2 coefficient corrections: **deferred** by ADR-083. v1's coefficients are kept, and the mismatch is reported as a limitation.
 6. [ ] Revisit Option 2 (B) after item 4. It is outside ADR-083's freeze.
-7. [ ] Only if v2 enters the freeze: one commit that turns both v2 switches on by default, before the freeze. **Not done:** v2 did not enter the freeze (item 4).
+7. [ ] Only if v2 enters the freeze: one commit that turns both v2 switches on by default, before the freeze. **Not done:** v2 did not enter the freeze (item 4). **Superseded by ADR-084:** A alone passed its fresh test, and `df84516` turned only `expected_from_cadence` on by default; C stays off.
 
 ## ADR-081 - Point-level CAAS: provisional-then-settle, trailing cadence completeness, event-order protection
 
@@ -1194,7 +1194,7 @@ No observed excess is negative. **Zero in every series** (power 0 by constructio
 | late policies | per (detector, mitigation), secondary block | late10-rescore vs its floor, late10-buffer vs its floor | **2** |
 | RQ4 (`paired.csv`, default grid) | per (condition, detector): zscore, chronos-bolt-tiny | CAAS vs none, reader-windows, 3 dedups, gate, allowed-lateness, fixed-delay | **8** |
 | RQ4 | per (condition, detector): zscore-point | CAAS vs none, 3 dedups, gate, point-reorder | **6** (9 without the cut) |
-| CAAS ablation, window (amended) | per (condition, detector): zscore, chronos-bolt-tiny | CAAS (all on) vs each single component off (P, A, S, v2-A, v2-C) and vs all off | **6** |
+| CAAS ablation, window (amended twice) | per (condition, detector): zscore, chronos-bolt-tiny | CAAS (all on: P, A, S, v2-A) vs each single component off (P, A, S, v2-A) and vs all off; was 6 with v2-C, until ADR-084's amendment below | **5** |
 | CAAS ablation, point | per (condition, detector): zscore-point | CAAS (all on) vs its 7 ablated variants (2^3 over P1, P2, P3) | **7** |
 
 **Flags: what would break C <= 10 if the matrix ran on today's code.** All three fixes go on the build list (section 5).
@@ -1287,6 +1287,24 @@ Costs of (A):
 - **Stage 1 on this laptop,** overnight; ~3.1 h by section 4, or ~12.3 h under the batch fallback.
 - **Stage 2 on Explorer** under SLURM, as in the pilot (ADR-078).
 - **The Apptainer spike is dropped.** It is not needed for either stage.
+
+**Amendment (architect, 2026-11-08, after ADR-084's result).** CAAS v2's A entered the freeze on
+its fresh test (ADR-084, `308e458`) and is on by default (`df84516`); C stays off, a negative
+result twice.
+- **The default window CAAS is `caas-PASK`.** It is RQ4's CAAS side for zscore and
+  chronos-bolt-tiny; zscore-point keeps `caas-pt-PS`.
+- **The window ablation on Eva** is all on (P, A, S, v2-A) against each single component off,
+  plus all off: **C = 5** (section 3's table). v2-C is out of the ablation; its switch stays, off.
+  - The one-off grid on the build list (section 5, item 6) has these six settings, with v2-A
+    as its only v2 switch.
+- **Window CAAS scoring directories per detector: still 3,** {S on, A on}, {S on, A off} and
+  {S off}.
+  - {S on, A on} serves all on, P off and adaptive off.
+  - {S on, A off} serves v2-A off.
+  - {S off} serves S off and all off, since its rows carry both completeness values.
+- **No count changes:** 11 scoring directories per window detector, 30 Stage-2 tasks,
+  13.3 M chronos-bolt-tiny units (3.1-51 h of model time), and ~4.8 GB of scores, as in the
+  previous amendment.
 
 ### Options Considered
 
@@ -1462,8 +1480,8 @@ If it fails, ADR-083's window ablation returns to v1's components (C = 4) and to
 ### Action Items
 1. [x] Commit this ADR as Proposed (`afae6a7`).
 2. [x] Architect review: Accepted (amended 2026-11-08), with 48 balanced series and the near-duplicate threat, before any run.
-3. [ ] `caas_v2a_fresh.yaml` committed before any run; Stage 1, scoring, calibration; the criterion applied mechanically; the result in PROGRESS.
-4. [ ] Then ADR-083 amended for the outcome (window ablation and scoring directories); if A passes, one commit turning `expected_from_cadence` on by default before the freeze.
+3. [x] `caas_v2a_fresh.yaml` committed before any run (`9369f27`); Stage 1, scoring, calibration; the criterion applied mechanically: **ENTERS FREEZE** (`308e458`), all four parts for both window detectors; the result in PROGRESS.
+4. [x] Then ADR-083 amended for the outcome (window ablation and scoring directories); if A passes, one commit turning `expected_from_cadence` on by default before the freeze. Done: the default in `df84516`, and the ADR-083 amendment (window ablation C = 5, three scoring directories, counts unchanged).
 
 ---
 *Living log. Supersede, don't rewrite.*
