@@ -98,7 +98,9 @@ def test_caas_units_keep_the_provisional_and_the_confirmed_moments_apart():
         row(0, 15.0, arrival=0, decided=T0 + 31_000, completeness=0.9),
         row(0, 14.0, arrival=5, decided=T0 + 47_000, kind="revision", version=1),
     ]
-    (u,) = caas_units(rows, tau=10.0, config=CAASConfig(adaptive=False))
+    (u,) = caas_units(
+        rows, tau=10.0, config=CAASConfig(adaptive=False, expected_from_cadence=False)
+    )
     assert (u.raised_event_ms - T0, u.confirmed_event_ms - T0) == (31_000, 47_000)
 
 
@@ -243,12 +245,12 @@ def test_cells_whose_status_is_not_ok_are_left_out_of_the_paired_and_floor_table
                 _cell(condition, "zscore-point", "caas-pt-PTS", 0, status="not ok", series=sid)
             )
             rows.append(_cell(condition, "zscore", "none", errs, series=sid))
-            rows.append(_cell(condition, "zscore", "caas-PAS", 0, series=sid))
+            rows.append(_cell(condition, "zscore", "caas-PASK", 0, series=sid))
     floor = against_floor(rows, "floor")
     assert {(r["detector"], r["mitigation"]) for r in floor} == {
         ("zscore-point", "none"),
         ("zscore", "none"),
-        ("zscore", "caas-PAS"),
+        ("zscore", "caas-PASK"),
     }
     assert {r["detector"] for r in paired(rows)} == {"zscore"}
 
@@ -263,18 +265,18 @@ def test_paired_compares_each_detector_against_the_default_caas_of_its_own_level
         rows.append(_cell("dup", "zscore-point", "none", 3, series=sid))
         rows.append(_cell("dup", "zscore-point", "point-reorder", 2, series=sid))
         rows.append(_cell("dup", "zscore-point", "caas-pt-PS", 0, series=sid))
-        rows.append(_cell("dup", "zscore", "caas-PAS-kappa2.0", 5, series=sid))
-        rows.append(_cell("dup", "zscore", "caas-PAS", 0, series=sid))
+        rows.append(_cell("dup", "zscore", "caas-PASK-kappa2.0", 5, series=sid))
+        rows.append(_cell("dup", "zscore", "caas-PASK", 0, series=sid))
         rows.append(_cell("dup", "zscore", "none", 1, series=sid))
     out = {(r["detector"], r["against"]): r for r in paired(rows)}
     assert set(out) == {
         ("zscore-point", "none"),
         ("zscore-point", "point-reorder"),
-        ("zscore", "caas-PAS-kappa2.0"),
+        ("zscore", "caas-PASK-kappa2.0"),
         ("zscore", "none"),
     }
     assert {r["caas"] for r in out.values() if r["detector"] == "zscore-point"} == {"caas-pt-PS"}
-    assert {r["caas"] for r in out.values() if r["detector"] == "zscore"} == {"caas-PAS"}
+    assert {r["caas"] for r in out.values() if r["detector"] == "zscore"} == {"caas-PASK"}
     assert out[("zscore-point", "none")]["mean_error_difference"] == -3
     assert out[("zscore-point", "point-reorder")]["mean_error_difference"] == -2
 

@@ -81,7 +81,7 @@ def test_caas_is_compared_once_per_condition_with_repeats_averaged_per_series():
     for s in range(10):
         for repeat in range(3):
             rows.append(_row("dup", f"s{s}", 4, repeat=repeat, mitigation="none"))
-            rows.append(_row("dup", f"s{s}", repeat % 2, repeat=repeat, mitigation="caas-PAS"))
+            rows.append(_row("dup", f"s{s}", repeat % 2, repeat=repeat, mitigation="caas-PASK"))
     (only,) = paired(rows)
     assert (only["against"], only["series"]) == ("none", 10)
     assert only["mean_error_difference"] == pytest.approx(1 / 3 - 4)

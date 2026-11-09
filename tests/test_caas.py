@@ -15,6 +15,9 @@ from vigil.pifa.scoring.runner import SeriesData
 from vigil.pifa.signals import LONG_MIN
 
 TAU = 10.0
+# These tests pin v1's wait, which reads the reconciled completeness: their hand-built rows carry
+# no cadence completeness, and A (on by default since ADR-084) would refuse them.
+V1 = {"expected_from_cadence": False}
 
 
 def version(
@@ -43,7 +46,7 @@ def expire(i, start=0):
 
 
 def events(rows, **config):
-    return [(e.event, e.revision) for e in decide(rows, TAU, CAASConfig(**config))]
+    return [(e.event, e.revision) for e in decide(rows, TAU, CAASConfig(**(V1 | config)))]
 
 
 # -- component 1: provisional, confirm, retract --------------------------------------------
@@ -79,7 +82,7 @@ def test_point_rows_are_refused_rather_than_decided_as_never_alerting():
 
 
 def test_no_rows_and_window_rows_still_decide_as_before():
-    assert decide([], TAU, CAASConfig()) == []
+    assert decide([], TAU, CAASConfig(**V1)) == []
     assert events([expire(0)]) == []
     assert events([version(0, 12.0)]) == [("alert", 0)]
 
@@ -105,7 +108,7 @@ def test_a_window_that_never_completes_is_settled_at_its_horizon_against_its_las
         version(1, 9.0, kind="revision", completeness=0.95, revision=1),
         expire(2),
     ]
-    out = decide(rows, TAU, CAASConfig(adaptive=False))
+    out = decide(rows, TAU, CAASConfig(**V1, adaptive=False))
     assert [(e.event, e.arrival_index) for e in out] == [("provisional", 0), ("retract", 2)]
 
 
@@ -159,9 +162,9 @@ def test_no_decision_depends_on_a_version_that_arrived_after_it():
         version(3, 3.0, start=20_000),
         expire(4, start=10_000),
     ]
-    full = decide(rows, TAU, CAASConfig())
+    full = decide(rows, TAU, CAASConfig(**V1))
     for k in range(len(rows)):
-        part = decide(rows[: k + 1], TAU, CAASConfig())
+        part = decide(rows[: k + 1], TAU, CAASConfig(**V1))
         assert part == [e for e in full if e.arrival_index <= rows[k]["arrival_index"]]
 
 
@@ -255,8 +258,9 @@ def test_with_every_component_off_caas_is_the_reader_windows_baseline():
 
 
 def test_the_ablation_labels_name_the_components_that_are_on():
-    assert CAASConfig().label == "caas-PAS"
-    assert CAASConfig(provisional=False, adaptive=False, protect=False).label == "caas-none"
+    assert CAASConfig(**V1).label == "caas-PAS"
+    assert CAASConfig().label == "caas-PASK"  # A on by default since ADR-084
+    assert CAASConfig(provisional=False, adaptive=False, protect=False, **V1).label == "caas-none"
     with pytest.raises(ValueError):
         CAASConfig.from_dict({"kapa": 1})
 

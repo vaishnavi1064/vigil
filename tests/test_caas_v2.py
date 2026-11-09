@@ -25,6 +25,7 @@ from vigil.pifa.scoring.runner import SeriesData, mitigation_dir
 from vigil.pifa.signals import LONG_MIN
 
 TAU = 2.0
+V1 = {"expected_from_cadence": False}  # v1, pinned: A is on by default since ADR-084
 GOLDEN = Path(__file__).parent / "data" / "caas_v1_golden.json"
 STALL = (200_000, 230_000)
 BURST_AFTER = 245_000
@@ -106,23 +107,31 @@ def _canonical(obj) -> str:
 # -- defaults reproduce v1 -------------------------------------------------------------------
 
 
-def test_defaults_reproduce_the_v1_scored_rows_alerts_and_directory_exactly():
+def test_with_a_off_caas_reproduces_the_v1_scored_rows_alerts_and_directory_exactly():
     # The golden file was written by the code before ADR-079 (commit 4ce1d20) from this same
-    # stream: the scored rows, the alert events, and the scoring directory's name.
+    # stream: the scored rows, the alert events, and the scoring directory's name. A is on by
+    # default since ADR-084, so v1 is pinned explicitly.
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
-    rows = score()
-    events = [e.as_dict() for e in decide(rows, TAU, CAASConfig())]
+    rows = score(**V1)
+    events = [e.as_dict() for e in decide(rows, TAU, CAASConfig(**V1))]
     assert _canonical(rows) == _canonical(golden["rows"])
     assert _canonical(events) == _canonical(golden["events"])
-    assert mitigation_dir("caas", CAASMitigation().scoring_params) == golden["directory"]
-    assert CAASConfig().label == "caas-PAS"
+    assert mitigation_dir("caas", CAASMitigation(**V1).scoring_params) == golden["directory"]
+    assert CAASConfig(**V1).label == "caas-PAS"
+
+
+def test_the_default_is_v2_with_a_alone():
+    # ADR-084: A entered the freeze on its fresh test; C stayed off.
+    assert CAASConfig().expected_from_cadence and not CAASConfig().late_penalty_only_incomplete
+    assert CAASConfig().label == "caas-PASK"
+    assert score() == score(expected_from_cadence=True)
 
 
 # -- (A) cadence-based completeness ------------------------------------------------------------
 
 
 def test_cadence_completeness_sees_the_window_a_stall_cut_short():
-    v1 = first_firing(score(), "c", 190_000)
+    v1 = first_firing(score(**V1), "c", 190_000)
     # The blind spot (ADR-079 context): 10 of 30 readings, reported complete.
     assert v1["observed"] == 10 and v1["completeness"] == 1.0
     a = first_firing(score(expected_from_cadence=True), "c", 190_000)
@@ -151,7 +160,7 @@ def test_cadence_completeness_never_moves_the_threshold():
         "duplicate_suspects": 0,
         "late_in_span": 3,
     }
-    on, off = CAASConfig(expected_from_cadence=True), CAASConfig()
+    on, off = CAASConfig(expected_from_cadence=True), CAASConfig(**V1)
     assert uncertainty(row, on) == uncertainty(row, off)
     assert effective_threshold(TAU, row, on) == effective_threshold(TAU, row, off)
 
@@ -181,7 +190,7 @@ def test_with_cadence_completeness_a_short_window_waits_for_its_completion():
         _version(0, 5.0, completeness=1.0, cadence=0.8),
         _version(1, 5.0, completeness=1.0, cadence=1.0, kind="revision", revision=1),
     ]
-    v1 = [e.event for e in decide(rows, TAU, CAASConfig())]
+    v1 = [e.event for e in decide(rows, TAU, CAASConfig(**V1))]
     v2 = [e.event for e in decide(rows, TAU, CAASConfig(expected_from_cadence=True))]
     assert v1 == ["alert"]
     assert v2 == ["provisional", "confirm"]
@@ -210,7 +219,7 @@ def test_the_update_gate_reads_cadence_completeness_when_a_is_on():
         CAASMitigation(**config).score(spy, SeriesData("s", [], stalled_stream()))
         return [n for ch, start, n in spy.updates if (ch, start) == ("c", 190_000)]
 
-    assert updates() == [10]  # v1 folds the stall-shortened window in at its first firing
+    assert updates(**V1) == [10]  # v1 folds the stall-shortened window in at its first firing
     assert updates(expected_from_cadence=True) == [30]  # v2 waits for the completed window
 
 
@@ -233,8 +242,8 @@ def test_a_is_a_scoring_setting_only_while_protection_is_on():
     def directory(**params):
         return mitigation_dir("caas", CAASMitigation(**params).scoring_params)
 
-    assert directory(expected_from_cadence=True) != directory()
-    assert directory(protect=False, expected_from_cadence=True) == directory(protect=False)
+    assert directory(**V1) != directory()
+    assert directory(protect=False, **V1) == directory(protect=False)
     assert directory(late_penalty_only_incomplete=True) == directory()
     # The protection-off run carries both completeness values, so it serves A on and off.
     rows = score(protect=False)
@@ -243,11 +252,11 @@ def test_a_is_a_scoring_setting_only_while_protection_is_on():
 
 def test_the_v2_switches_have_their_own_label_letters():
     assert CAASConfig(expected_from_cadence=True).label == "caas-PASK"
-    assert CAASConfig(late_penalty_only_incomplete=True).label == "caas-PASL"
+    assert CAASConfig(late_penalty_only_incomplete=True, **V1).label == "caas-PASL"
     assert CAASConfig(expected_from_cadence=True, late_penalty_only_incomplete=True).label == (
         "caas-PASKL"
     )
-    off = CAASConfig(provisional=False, adaptive=False, protect=False)
+    off = CAASConfig(provisional=False, adaptive=False, protect=False, **V1)
     assert off.label == "caas-none"
 
 
@@ -271,5 +280,5 @@ def test_the_v2_grid_expands_each_scoring_run_into_its_two_decision_settings(tmp
         (d / "mitigation.json").write_text(json.dumps(meta), encoding="utf-8")
         return sorted(label for label, _ in decision_settings(d, "caas-v2", None))
 
-    assert labels() == ["caas-PAS", "caas-PASL"]
-    assert labels(expected_from_cadence=True) == ["caas-PASK", "caas-PASKL"]
+    assert labels(**V1) == ["caas-PAS", "caas-PASL"]
+    assert labels() == ["caas-PASK", "caas-PASKL"]

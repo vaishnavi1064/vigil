@@ -36,17 +36,20 @@ class CAASConfig:
     w_missing: float = 1.0
     w_duplicate: float = 1.0
     w_late: float = 0.5
-    # CAAS v2 (ADR-079), window-level only, both off by default so v1 results reproduce.
+    # CAAS v2 (ADR-079), window-level only.
     # (A) completeness from the channel's own cadence, for the wait (`is_complete`) and the
     # update gate only. It never enters the threshold: `w_missing` keeps reading the reconciled
     # completeness, because a completeness that raised tau after stalls is how P2 cost a true
-    # anomaly (ADR-081).
-    expected_from_cadence: bool = False
+    # anomaly (ADR-081). On by default since it passed its fresh test (ADR-084, 308e458); v1
+    # results reproduce with it off.
+    expected_from_cadence: bool = True
     # The cadence is the median spacing of the last `cadence_k` distinct readings delivered,
     # trusted only while that spacing's coefficient of variation is at most `cadence_max_cv`.
     cadence_k: int = CADENCE_K
     cadence_max_cv: float = CADENCE_MAX_CV
-    # (C) the late term of the threshold only while the version is incomplete.
+    # (C) the late term of the threshold only while the version is incomplete. Off: it raised
+    # pipeline errors on Tuning and again on ADR-084's fresh series, a negative result kept as a
+    # switch for the ablation.
     late_penalty_only_incomplete: bool = False
     # Point-level CAAS (ADR-081), the path a RAW detector takes. These never enter the window
     # path, and the window settings above never enter this one except `horizon_ms`, `kappa`
