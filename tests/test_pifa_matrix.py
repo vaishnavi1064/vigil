@@ -185,3 +185,74 @@ def test_the_matrix_and_the_analysis_import_without_confluent_kafka():
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "imported"
+
+
+# ADR-083's score section: mitigations by input level, three window-CAAS scoring runs (A on, A
+# off, protection off) and two point-CAAS runs (P3 on and off).
+_WINDOW = [
+    "none",
+    "reader-windows",
+    "dedup-perfect",
+    {"name": "dedup-ttl", "params": {"ttl_ms": 60000}},
+    {"name": "dedup-content", "params": {"horizon_ms": 30000}},
+    "gate",
+    "allowed-lateness",
+    "fixed-delay",
+    "caas",
+    {"name": "caas", "params": {"expected_from_cadence": False}},
+    {"name": "caas", "params": {"protect": False}},
+]
+_RAW = [
+    "none",
+    "dedup-perfect",
+    {"name": "dedup-ttl", "params": {"ttl_ms": 60000}},
+    {"name": "dedup-content", "params": {"horizon_ms": 30000}},
+    "gate",
+    "point-reorder",
+    "caas",
+    {"name": "caas", "params": {"point_protect": False}},
+]
+
+
+def _draft(mitigations, shards=1) -> dict:
+    return {
+        "name": "draft",
+        "data": {"d": {"dataset": "tsb-ad-u", "split": "eval", "series": ["x"]}},
+        "faults": {"clean": []},
+        "grid": [{"data": ["d"], "faults": ["clean"]}],
+        "score": {
+            "detectors": ["zscore", "zscore-point", "chronos-bolt-tiny"],
+            "mitigations": mitigations,
+            "shards": shards,
+        },
+    }
+
+
+def test_mitigations_listed_per_input_level_give_each_detector_its_own():
+    by_level = {"aggregate": _WINDOW, "sequence": _WINDOW, "raw": _RAW}
+    tasks = build_matrix(_draft(by_level)).score_tasks()
+    assert len(tasks) == 30
+    assert [t.index for t in tasks] == list(range(30))  # still detector-major
+    window = {"zscore", "chronos-bolt-tiny"}
+    assert not [t for t in tasks if t.mitigation == "point-reorder" and t.detector in window]
+    point = {t.mitigation for t in tasks if t.detector == "zscore-point"}
+    assert point.isdisjoint({"reader-windows", "allowed-lateness", "fixed-delay"})
+    assert "point-reorder" in point
+    assert sum(t.detector == "zscore-point" for t in tasks) == 8
+    assert sum(t.detector == "zscore" for t in tasks) == 11
+    # Shards multiply the array, not the pairs.
+    sharded = build_matrix(_draft(by_level, shards=3)).score_tasks()
+    assert len(sharded) == 90
+    assert len({(t.detector, t.mitigation, json.dumps(t.params)) for t in sharded}) == 30
+
+
+def test_a_plain_mitigation_list_still_applies_to_every_detector():
+    tasks = build_matrix(_draft(["none", "gate"])).score_tasks()
+    assert len(tasks) == 6
+
+
+def test_a_level_without_a_list_or_an_unknown_level_fails_loudly():
+    with pytest.raises(ValueError, match="sequence"):
+        build_matrix(_draft({"aggregate": _WINDOW, "raw": _RAW})).score_tasks()
+    with pytest.raises(ValueError, match="window"):
+        build_matrix(_draft({"window": _WINDOW, "raw": _RAW})).score_tasks()

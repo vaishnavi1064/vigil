@@ -30,6 +30,15 @@ one fault plan unless `vary_plan` (ADR-065).
 Stage-2 tasks are detector x mitigation x shard, numbered detector-major, so one SLURM array
 index names exactly one task; a task scores every run of the matrix, references included,
 taking every `shards`-th series of each run.
+
+`mitigations` is either one list for every detector, or lists keyed by input level, each
+detector taking its own (ADR-083): a mitigation that only makes sense at one level, or that is
+identical to `none` at another, is then neither scored nor tested there.
+
+    mitigations:
+      aggregate: &window [none, reader-windows, gate, caas]
+      sequence: *window
+      raw: [none, gate, point-reorder, caas]
 """
 
 from __future__ import annotations
@@ -161,11 +170,32 @@ class Matrix:
             out += [c for c in batch if c.is_derived()]
         return out
 
+    def mitigations_for(self, detector: str) -> list:
+        spec = self.score.get("mitigations", [])
+        if isinstance(spec, list):
+            return spec
+        from vigil.pifa.inputs import InputLevel
+        from vigil.pifa.scoring.detectors import build_detector
+
+        levels = {level.value for level in InputLevel}
+        unknown = set(spec) - levels
+        if unknown:
+            raise ValueError(
+                f"score.mitigations keys must be input levels {sorted(levels)}, "
+                f"not {sorted(unknown)}"
+            )
+        level = build_detector(detector).level.value  # building one loads no model
+        if level not in spec:
+            raise ValueError(
+                f"score.mitigations has no list for {detector}'s input level {level!r}"
+            )
+        return spec[level]
+
     def score_tasks(self) -> list[ScoreTask]:
         shards = int(self.score.get("shards", 1))
         tasks = []
         for detector in self.score.get("detectors", []):
-            for m in self.score.get("mitigations", []):
+            for m in self.mitigations_for(detector):
                 name, params = (m, {}) if isinstance(m, str) else (m["name"], m.get("params", {}))
                 for shard in range(shards):
                     tasks.append(ScoreTask(len(tasks), detector, name, params, shard, shards))
