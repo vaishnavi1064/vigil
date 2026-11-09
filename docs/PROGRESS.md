@@ -433,9 +433,30 @@ no floor binding; `equivalence_check.py` reads only columns today's exports carr
   - `u3-dup5-1x-r0`: Modern Standby on the idle timeout, 20:04-20:26.
   - `u3-late5-1x-r4`: critical battery at 01:52, hibernate until 09:13.
 - **Not yet scored, calibrated or analysed.** Scoring `zscore/none` is one task.
-- **Open, for the architect:** the check covers dup and late only, so stalls in `full.yaml`
-  rest on ADR-058's argument. A count with zero spread across the 1x repeats has a margin of 0,
-  so any spread at 20x fails it.
+- **Amended 2026-11-09 by the architect, before any scoring** (`837dc37`, EXPERIMENTS.md
+  section 6): (a) stall10 added at 1x and 20x, 5 repeats; (b) margin floors of 1 for a count
+  and 1 pp for `completeness_mean`, with no floor for the watermark lag. The two open points
+  above are closed by these.
+- **The runs come from two commits.** The 22 dup5 and late5 runs (and both references) are at
+  `55c6747`; the 10 stall10 runs are made at the commit that adds this note. The Stage-1 path
+  is the same at both: `git diff 55c6747 HEAD -- flink/ src/vigil/` touches only
+  `pifa/analysis.py`, `pifa/equivalence.py` and `caas/config.py`, which run after Stage 1,
+  and `pifa/matrix.py`, whose change only admits the `sweep` and `analyze.out` keys (`plan`
+  still finds all 22 existing runs done, so their condition hashes are unchanged). Each run's
+  `run_meta.json` records its own commit.
+
+### CAAS sensitivity sweep (ADR-071, amended 2026-11-09): CONFIGURED, not scored
+
+- **Config:** `configs/sensitivity.yaml` (`b24a3ad`), named `caas_v2_val`, so its 9 Tuning
+  runs at `45525bc` are reused with matching hashes (a test checks this). 16 scoring tasks, 9
+  of which are new directories; results go to `results/sensitivity/` (`analyze.out`).
+- **Rule:** ADR-071's, with the readings of its 2026-11-09 amendment (`091d766`): one setting
+  per input level; the default kept whenever its error interval overlaps the best's.
+  Implemented by `sensitivity_table`.
+- **Suite at `b24a3ad`,** Docker stack up, integration included: 1,082 passed, 1 failed. The
+  failure was `test_first_repeat_references_run_once_per_selection_and_speed`, which still
+  pinned B-12's old 4 conditions. It was fixed in `9fff8e5`; that file and the new tests pass.
+  The full suite was not re-run after the fix.
 
 ### Open, not started
 
