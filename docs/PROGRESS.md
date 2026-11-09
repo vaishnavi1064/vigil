@@ -622,6 +622,13 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
+| 2026-11-08 | `3b1e594` | **ADR-083 amended for ADR-084's result; ADR-084 items 3-4 ticked.** The default window CAAS is `caas-PASK`. The Eva window ablation is all on (P, A, S, v2-A) against each single component off plus all off (C = 5). Three window-CAAS scoring directories per detector, so the Stage-2 tasks (30) and the cost are unchanged. ADR-079's item 7 is superseded (A only). |
+| 2026-11-08 | `df84516` | **CAAS v2's A on by default, C off;** default window label `caas-PASK`. Tests that assumed v1's defaults now pin v1 with A off; the golden test still reproduces the pre-ADR-079 rows, alerts and directory with A off. Full suite with Docker: 1,058 passed. |
+| 2026-11-08 | `308e458` | **CAAS v2-A alone ENTERS FREEZE** on its fresh test (ADR-084), all four parts for both window detectors. Stall-run sums of E: 56 vs 119 (zscore) and 56 vs 128 (chronos-bolt-tiny). No condition worse; 0 anomalies added to the misses. `analyze.py` matches all 64 cells. C raised E again. |
+| 2026-11-08 | `9369f27` | **Fresh-test config `caas_v2a_fresh.yaml`, committed before any run**: identical to caas_v2_val apart from the 48 series. Stage 1 at this commit: 9 of 9 runs at 350-355 s, 0 restores, observations == sends. Scoring CPU fp32 in 34.5 min; 96 thresholds. |
+| 2026-11-08 | `9f7fa4c` | **ADR-084 accepted (amended 2026-11-08), before any run:** 48 fresh series, 16 per family, instead of 24 picked proportionally. A near-duplicate threat to validity added. The one-off exception to ADR-071 accepted. |
+| 2026-11-08 | `358672c` | **ADR-084's 48 fresh series** (`pick_fresh48.py`): Eva-Full minus the curated Eva list, 16 each of UCR, WSD and YAHOO. 0 overlap with the 60 Eva series, the curated Eva list, Tuning and caas_v2_val. The never-run 24-series pick is removed. |
+| 2026-11-08 | `afae6a7`, `dc83fbb` | **ADR-084 (Proposed): a fresh test of CAAS v2's A alone,** chosen after ADR-079's Tuning cells, as ADR-082 did; with a first 24-series pick, superseded before any run. |
 | 2026-11-08 | `b51b49e` | **ADR-079's evaluation script in the repo** (`experiments/pifa/caas_v2/caas_v2_eval.py`, with `--matrix` and `--v2` for ADR-084). Re-run on caas_v2_val: every number identical to the scratchpad original. |
 | 2026-11-08 | `5d7ca2c` | **CAAS v2 Tuning validation: NEGATIVE RESULT** under ADR-079's rule, per window detector. Passed: (1) 0 extra incomplete windows on the reference; (2) 97.9 % of stall-shortened windows flagged; (3) 0 anomalies added to the misses. Failed: (4), zscore worse on stall10, late10 and stall10-120s, chronos-bolt-tiny on stall10-120s. Reported, not judged: C alone raised E; A alone was lower or equal everywhere except zscore stall10-120s (7 -> 9). v2 stays off, and the freeze goes ahead with v1. |
 | 2026-11-08 | `45525bc` | **CAAS v2 validation config, committed before any run**: 24 Tuning series; clean-eo, stall5, stall10, late10, dup5 and a 15/30/120 s stall sweep; exactly-once, `drop`, 20x, R = 1; zscore and chronos-bolt-tiny; plan 9 pipeline runs. Stage 1 at this commit: 9 of 9 runs at 349-351 s, 0 restores; scoring CPU fp32 in 18.4 min. |
@@ -841,6 +848,7 @@ ADRs live in `docs/DECISIONS.md`. Design-phase ADR-001..008 predate this build.
 | 081 | Point-level CAAS: provisional-then-settle (P1), trailing cadence completeness (P2), event-order protection (P3); `point-reorder` baseline | PIFA (accepted, amended) |
 | 082 | Point-level CAAS default is P1 + P3; P2 off after its dev failure | PIFA (accepted, amended) |
 | 083 | MATRIX v2: the full matrix on 60 Eva series, its Holm families, its cost, and the code freeze (option A: CAAS v2 first) | PIFA (accepted, amended) |
+| 084 | CAAS v2-A alone: a fresh, pre-registered test on 48 Eva-Full-minus-Eva series -- ENTERS FREEZE; A on by default | PIFA (accepted, amended) |
 
 ---
 
@@ -867,20 +875,36 @@ and verified (section 0 has the evidence); everything else is PLANNED, not built
      Eva run.
    - **Where the Eva run runs** (ADR-083 amendment): Stage 1 on this laptop, overnight, ~3 h;
      Stage 2 on Explorer under SLURM, as in the pilot. The Apptainer spike is dropped.
-4. **(d) CAAS v2 A + C (ADR-079)** -- **DONE: NEGATIVE RESULT.** Accepted (`d8e765f`), built
-   (`cacb564`) and validated on Tuning (config `45525bc`, result `5d7ca2c`). Part (4) of the
-   criterion failed for both window detectors, so v2 stays off (switches kept) and the freeze
-   goes ahead with v1.
-   - **NEXT, PLANNED: ADR-084, A alone.** A was chosen after the Tuning result, so it gets a
-     fresh pre-registered test on 24 series from Eva-Full minus Eva. Nothing is run until
-     ADR-084 is accepted.
-   - The Task 2 coefficient fix is **DEFERRED** (ADR-083): the v1 coefficients are kept and the
-     mismatch is reported as a limitation.
+4. **(d) CAAS v2 (ADR-079, ADR-084)** -- **DONE.**
+   - **A + C:** NEGATIVE RESULT on Tuning (`5d7ca2c`).
+   - **A alone:** chosen after that result and tested fresh on 48 Eva-Full-minus-Eva series:
+     **ENTERS FREEZE** (`308e458`). On by default (`df84516`); C stays off, a negative result
+     twice.
+   - ADR-083 is amended for it (`3b1e594`): window ablation C = 5, default window CAAS
+     `caas-PASK`.
+   - The Task 2 coefficient fix is **DEFERRED** (ADR-083).
    - A CALM-style buffer and organic backpressure stay PLANNED; neither is on ADR-083's
      pre-freeze list.
-5. **(e) Small fixes** -- PLANNED, both on ADR-083's pre-freeze list. Make the `confluent_kafka`
-   import lazy and pin it in `requirements-bench.txt` (Stage 2 imports it through `matrix` ->
-   `stage1` -> `pipeline_run`); log the pre-run probe's retries.
+5. **(e) NEXT: the rest of ADR-083's build list, before the freeze** -- PLANNED, none of it
+   built:
+   - **Small fixes:** make the `confluent_kafka` import lazy and pin it in
+     `requirements-bench.txt` (Stage 2 imports it through `matrix` -> `stage1` ->
+     `pipeline_run`); log the pre-run probe's retries.
+   - **Per-level mitigation lists** in the matrix `score` section, so `point-reorder` runs only
+     for RAW detectors and zscore-point skips the three mitigations that equal `none`.
+   - **The three analysis changes:**
+     - a floor per late policy, with a Holm family per block;
+     - an ablation family limited to CAAS variants, with the one-off window grid (all on;
+       P, A, S and v2-A each off; all off);
+     - a floor matched per batch, only if the throughput gate fails.
+   - **The Tuning sensitivity sweep (ADR-071):** `configs/sensitivity.yaml` rewritten for
+     the matrix's detectors, with point-level `horizon_ms` added; the defaults stay unless
+     beaten by ADR-071's rule.
+   - **The equivalence check (B-12):** 20x against 1x, before the freeze.
+   - **Then:** tag the frozen commit; run the throughput gate (`gate60.yaml`) at it; commit
+     `full.yaml` with its `plan`; check Explorer's environment; run Eva once (Stage 1 on
+     this laptop, Stage 2 on Explorer).
+   - **Non-blocking:** why chronos-bolt-tiny under `reader-windows` is ~15x slower per unit.
 6. **(f) Target: PVLDB Vol. 20, EA&B** -- PLANNED. Abstract Feb 25, paper Mar 1, 2027 (dates as
    given by the architect; not checked here).
 
