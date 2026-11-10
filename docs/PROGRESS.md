@@ -416,7 +416,7 @@ series; v1 = A off C off, K = A only (the judged v2), L = C only, KL = A and C):
   `experiments/pifa/scores/caas_v2a_fresh/`; the cross-check's tables are in the session
   scratchpad.
 
-### Equivalence check (B-12) (2026-11-08/09): NOT EQUIVALENT, decision pending
+### Equivalence check (B-12) (2026-11-08/09): 20x NOT EQUIVALENT; 5x pre-registered
 
 **Result** (`results/equivalence/equivalence.{csv,json}`, protocol EXPERIMENTS.md section 6 item
 4 as amended by `837dc37`): 20x is not shown equivalent to 1x under any of the three conditions.
@@ -437,7 +437,30 @@ Every detection-facing quantity passes; two pipeline-state quantities do not.
   (dup5 6.85 s at 1x, 7.22 s at 20x; late5 7.02 s, 7.46 s). Why is not measured.
 - **Pre-registered consequence** (EXPERIMENTS.md section 6 item 4): the full matrix runs at the
   slowest speed that passes, or the paper reports 20x results as a separate, labelled
-  configuration. Only 1x and 20x were tested. **The architect's decision; nothing is changed.**
+  configuration. Only 1x and 20x were tested.
+- **Diagnosis (2026-11-09, read-only, the 32 runs).** Not a scaling bug. Every ADR-058 constant
+  at 20x is exactly live / 20 and no floor binds. The watermark advances only when a PyFlink
+  bundle ends: the wall time from the operator processing a reading to the first watermark
+  covering it is exactly 2 bundle cycles at the median at both speeds (2,000 ms at 1x, 100 ms
+  at 20x). What differs is how often it takes 3 or more: dup5 4 % at 1x, 23 % at 20x; late5
+  8.5 % / 27 %; stall10 11 % / 26 %. That accounts for +214 / +286 / +157 ms of event time, about
+  60 % of the gap measured on the operator's clock; the rest is unattributed. It implies about
+  8-14 ms of fixed wall-clock latency between a reading and its watermark at the operator,
+  about 1 % of a 1x bundle (1 s) but 16-28 % of a 20x bundle (50 ms). Which hop (the
+  JVM-Python round trip at a bundle end, timer scheduling, checkpoint-forced bundle ends, the
+  network step) is not separable from these exports. `late_count` fails the same way: a
+  watermark further behind marks fewer readings late. ADR-058's calibration had shown it
+  already (median 8.0 s at 20x, 7.0 s at 5x and 1x). One unscaled constant was found on the
+  replay path, the producer's 20 ms `linger.ms`; it moves readings and their watermark
+  together, so it is not the cause, but it was a real gap in ADR-058 and was closed in
+  `c4e8108` (20 ms / speed, 1x unchanged). Not explained: the clean references (one run per
+  speed) differ by +155 ms in lag with no shift in cycle counts. Scripts and outputs:
+  session scratchpad, `wm_diag*.py` / `.out` (not committed).
+- **Decision (architect, 2026-11-09): a 5x check, pre-registered before any 5x run**
+  (EXPERIMENTS.md section 6 item 4 (c)-(d), `equivalence.yaml` header): dup5, late5, stall10 at
+  5x, 5 repeats, plus a 5x reference; same criterion and margins; against the existing 1x
+  runs. 5x equivalent on every quantity under all three conditions -> Eva at 5x; otherwise
+  Eva at 20x as a labelled time-scaled configuration. No other speed. Plan: 48 runs, 32 done.
 - Scored `zscore/none`, 32 of 32 units, 5 s; calibrated from both 1x references (3 thresholds
   each).
 - **Stage 1 complete:** 32 of 32 runs observed exactly their sends, 0 restores, 0 kills, job

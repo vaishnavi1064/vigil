@@ -143,6 +143,21 @@ Decided already:
      `completeness_mean`, a mean ratio, at one percentage point as for a fraction; the mean
      watermark lag keeps two 1x standard deviations with no floor. Without (b), a count with
      no spread at 1x had a margin of 0, and one alert of scheduling noise at 20x failed it.
+   - **Result at `fe116fe`: 20x is not equivalent to 1x.** The watermark lag fails under all
+     three conditions and `late_count` under late5 and stall10; alerts, disposition fractions
+     and completeness pass. Diagnosis (docs/PROGRESS.md): a fixed wall-clock overhead of about
+     8-14 ms at PyFlink's bundle ends makes the watermark wait an extra bundle more often at
+     20x; it is not a constant left unscaled.
+   - **Second amendment, 2026-11-09 (architect), before any 5x run exists:**
+     (c) **5x**: dup5, late5 and stall10 at 5x, 5 repeats each, with a 5x clean reference
+     (first repeat); the same quantities, margins (`837dc37`), test and alpha, against the
+     existing 1x runs, reused unchanged, with thresholds from the 1x reference. The 5x runs
+     are made after `c4e8108`, which divides the replay producer's linger by the speed
+     (ADR-058 amendment; 20 ms at 1x is unchanged, so the 1x runs stand).
+     (d) **The rule, fixed now:** if 5x is equivalent to 1x on every compared quantity under
+     all three conditions, the Eva matrix runs at 5x; otherwise it runs at 20x and is reported
+     as a separate, labelled time-scaled configuration (the second branch below). No other
+     speed is tried.
    If the check fails, the full matrix runs at the slowest speed that passes, or the paper
    reports 20x results as a separate, labelled configuration.
 5. **Run-to-run variability.** The pipeline's scheduling is real, so repeated runs differ.

@@ -1,6 +1,6 @@
-# The 1x-vs-20x equivalence check (B-12), run with the pilot. The protocol -- subset,
-# conditions, compared quantities, margin and test -- is fixed in EXPERIMENTS.md section 6
-# and was written before any of these runs existed.
+# The replay-speed equivalence check (B-12), run with the pilot: 1x against 20x, then 5x.
+# The protocol -- subset, conditions, compared quantities, margin and test -- is fixed in
+# EXPERIMENTS.md section 6 and was written before any of these runs existed.
 #
 # Subset: the pilot series whose training span and first labelled anomaly both lie inside
 # the first 1,800 points (30 minutes of event time at 1 s). Exactly three qualify.
@@ -19,6 +19,23 @@
 #   (b) the margin is floored at 1 for a count (late_count, alerts per series) and at 1 pp for
 #       completeness_mean as for a fraction; the watermark lag keeps 2 SD with no floor
 #       (vigil.pifa.equivalence.margin_for).
+#
+# RESULT at fe116fe: 20x NOT equivalent to 1x (watermark lag under all three conditions,
+# late_count under late5 and stall10; detection-facing quantities all pass). Diagnosis in
+# docs/PROGRESS.md: a fixed wall-clock overhead at PyFlink bundle ends, not a scaling bug.
+#
+# AMENDED 2026-11-09 (architect), second amendment, before any 5x run exists:
+#   (c) 5x added: dup5, late5 and stall10 at 5x, 5 repeats each, plus the 5x clean reference
+#       (first repeat), 16 new runs. Same compared quantities, margins (837dc37), test and
+#       alpha; compared against the existing 1x runs, which are reused unchanged, with
+#       thresholds from the 1x reference as before. The 5x runs are made at the commit that
+#       adds this note, after c4e8108 scaled the replay producer's linger (4 ms at 5x; still
+#       20 ms at 1x, so the 1x runs are what that code would make). The 20x runs and their
+#       verdict stand as recorded (made with a 20 ms linger).
+#   (d) Rule, fixed now: if 5x is equivalent to 1x on every compared quantity under all three
+#       conditions, the Eva matrix runs at 5x. Otherwise it runs at 20x, reported as a
+#       labelled time-scaled configuration (EXPERIMENTS.md section 6, item 4's second branch).
+#       No other speed is tried.
 name: equivalence
 seed: 20261011
 repeats: 5
@@ -47,7 +64,7 @@ pipeline:
   delivery_mode: exactly_once
   late_policy: drop
 grid:
-  - {data: [u3], faults: [dup, late, stall], speedup: [1, 20]}
+  - {data: [u3], faults: [dup, late, stall], speedup: [1, 5, 20]}
 score:
   detectors: [zscore]
   mitigations: [none]
