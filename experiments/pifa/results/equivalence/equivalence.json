@@ -1,0 +1,29 @@
+{
+  "protocol": "EXPERIMENTS.md section 6, item 4",
+  "conditions": {
+    "u3-dup5-1x vs u3-dup5-20x": {
+      "quantities": 8,
+      "equivalent": false,
+      "not_equivalent": [
+        "watermark_lag_mean_ms"
+      ]
+    },
+    "u3-late5-1x vs u3-late5-20x": {
+      "quantities": 9,
+      "equivalent": false,
+      "not_equivalent": [
+        "late_count",
+        "watermark_lag_mean_ms"
+      ]
+    },
+    "u3-stall10-1x vs u3-stall10-20x": {
+      "quantities": 9,
+      "equivalent": false,
+      "not_equivalent": [
+        "late_count",
+        "watermark_lag_mean_ms"
+      ]
+    }
+  },
+  "equivalent": false
+}

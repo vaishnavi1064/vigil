@@ -416,7 +416,33 @@ series; v1 = A off C off, K = A only (the judged v2), L = C only, KL = A and C):
   `experiments/pifa/scores/caas_v2a_fresh/`; the cross-check's tables are in the session
   scratchpad.
 
-### Equivalence check (B-12), Stage 1 (2026-11-08/09): DONE, not scored
+### Equivalence check (B-12) (2026-11-08/09): NOT EQUIVALENT, decision pending
+
+**Result** (`results/equivalence/equivalence.{csv,json}`, protocol EXPERIMENTS.md section 6 item
+4 as amended by `837dc37`): 20x is not shown equivalent to 1x under any of the three conditions.
+Every detection-facing quantity passes; two pipeline-state quantities do not.
+
+| quantity | dup5 | late5 | stall10 |
+|---|---|---|---|
+| alerts per series (3 series) | pass, identical at every repeat (6 / 1 / 2) | pass, identical (6 / 1 / 2) | pass, identical (6 / 2 / 2) |
+| disposition fractions | pass (largest difference 0.19 pp) | pass (0.25 pp) | pass (0.00 pp) |
+| `completeness_mean` | pass (1.000 both) | pass (+0.11 pp) | pass (1.000 both) |
+| `late_count` | pass (-2.4, margin 11.9) | **fail**: -15.0, margin 19.4, p 0.19 | **fail**: -3.4, margin 6.3, p 0.11 |
+| `watermark_lag_mean_ms` | **fail**: +378 ms, margin 125 | **fail**: +439 ms, margin 152 | **fail**: +199 ms, margin 246, p 0.34 |
+
+- **Two kinds of failure.** `late_count` and stall10's watermark lag have point differences
+  inside the margin but intervals too wide to exclude it (5 repeats a side): not shown
+  equivalent, not shown different. dup5's and late5's watermark lag at 20x exceed the margin
+  outright, by 3.0x and 2.9x: the 20x watermark sits about 0.4 s further behind in event time
+  (dup5 6.85 s at 1x, 7.22 s at 20x; late5 7.02 s, 7.46 s). Why is not measured.
+- **Pre-registered consequence** (EXPERIMENTS.md section 6 item 4): the full matrix runs at the
+  slowest speed that passes, or the paper reports 20x results as a separate, labelled
+  configuration. Only 1x and 20x were tested. **The architect's decision; nothing is changed.**
+- Scored `zscore/none`, 32 of 32 units, 5 s; calibrated from both 1x references (3 thresholds
+  each).
+- **Stage 1 complete:** 32 of 32 runs observed exactly their sends, 0 restores, 0 kills, job
+  RUNNING at the end. stall10 at `af8c945`: 1x runs 1,859 s, 20x runs about 136 s, 16:34-19:20
+  on 2026-11-09, redone after error log #28.
 
 `configs/equivalence.yaml` was checked against `55c6747` before any run and left unchanged:
 the protocol's three series are still the only pilot series whose training span and first
@@ -432,7 +458,6 @@ no floor binding; `equivalence_check.py` reads only columns today's exports carr
   discarded runs and their notes are in `runs/_discarded/equivalence-attempt-{1,2}/`:
   - `u3-dup5-1x-r0`: Modern Standby on the idle timeout, 20:04-20:26.
   - `u3-late5-1x-r4`: critical battery at 01:52, hibernate until 09:13.
-- **Not yet scored, calibrated or analysed.** Scoring `zscore/none` is one task.
 - **Amended 2026-11-09 by the architect, before any scoring** (`837dc37`, EXPERIMENTS.md
   section 6): (a) stall10 added at 1x and 20x, 5 repeats; (b) margin floors of 1 for a count
   and 1 pp for `completeness_mean`, with no floor for the watermark lag. The two open points
@@ -664,7 +689,8 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
-| 2026-11-09 | (this commit) | **Equivalence check (B-12): Stage 1 done at `55c6747`, not scored.** 22 of 22 runs, each observing exactly its sends, 0 restores. Two runs were lost to host suspends (idle standby; then a critical battery) and redone; the discarded runs are kept with notes. `equivalence.yaml` unchanged; checked against today's code before any run. |
+| 2026-11-09 | (this commit) | **Equivalence check (B-12): NOT EQUIVALENT.** stall10's 10 runs at `af8c945` (32 of 32 runs good), scored, calibrated, checked under the amended protocol. Alerts per series, disposition fractions and completeness pass under all three conditions; the mean watermark lag fails under all three (outright under dup5 and late5, about +0.4 s at 20x) and `late_count` is not shown equivalent under late5 and stall10. The pre-registered consequence (run at the slowest passing speed, or label 20x separately) is the architect's to choose. |
+| 2026-11-09 | `258a9f2` | **Equivalence check (B-12): Stage 1 done at `55c6747`, not scored.** 22 of 22 runs, each observing exactly its sends, 0 restores. Two runs were lost to host suspends (idle standby; then a critical battery) and redone; the discarded runs are kept with notes. `equivalence.yaml` unchanged; checked against today's code before any run. |
 | 2026-11-08 | `ccd90e2` | **`full.yaml` committed as a DRAFT** (not frozen, not run): ADR-083's matrix on the 60 Eva series, R = 2, mitigations by input level, `shards: 3`, the floor per late policy. `run_matrix.py plan`: 14 conditions x 2 repeats, 34 Stage-1 runs (32 through the pipeline, 2 derived), 30 (detector, mitigation) pairs as 90 array tasks. Full suite with Docker after the four build-list commits: 1,070 passed. |
 | 2026-11-08 | `cd6293c`, `c73d86c` | **ADR-083's Holm families in the analysis.** (a) `against_floor` takes a floor per late policy, with each policy its own Holm family. (b) `paired()` keeps RQ4 (CAAS against the baselines only) and the ablation (CAAS against its own variants) apart; a new `oneoff` grid gives the window ablation, C = 5, and the point ablation, C = 7; zscore-point's RQ4 family is 6. (c) `pool_batches` behind a `batches` flag, for the gate's fallback. Six new tests fail on the old code; one existing test drops a CAAS variant from RQ4's family. METRICS.md section 9 follows in `c73d86c`: `cd6293c`'s message claimed it, but that edit had been left out. |
 | 2026-11-08 | `78fdbba` | **Matrix mitigations per input level** (`aggregate`, `sequence`, `raw`); a level without a list fails loudly. With ADR-083's lists a draft plans 30 pairs, with no `point-reorder` on a window detector and none of the three collapsed mitigations for zscore-point. The new tests fail on the old code. |
