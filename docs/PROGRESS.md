@@ -416,6 +416,42 @@ series; v1 = A off C off, K = A only (the judged v2), L = C only, KL = A and C):
   `experiments/pifa/scores/caas_v2a_fresh/`; the cross-check's tables are in the session
   scratchpad.
 
+### Overnight chain (2026-11-09/10, architect's 8 steps): STOPPED at step 3 on the RAM rule
+
+The architect's orders for the night: (1) scale the producer linger; (2) pre-register a 5x
+B-12 check and the speed rule; (3) 5x Stage 1, score, check, apply the rule; (4) full suite on
+the full stack; (5) freeze full.yaml / gate60.yaml at the chosen speed, tag `pifa-freeze-v1`;
+(6) gate60; (7) Eva Stage 1; (8) record and stop. STOP on any test failure, failed run check,
+gate failure, **RAM < 2 GB**, or anything unexpected; no questions overnight.
+
+- **Step 1 DONE** (`c4e8108`): replay producer `linger.ms` = 20 ms / speed, floor 1 ms (20 at
+  1x, 4 at 5x, 1 at 20x), ADR-058 amended. Three new or changed tests fail on the old code and
+  pass on the new; the 1x value is pinned to the live producer's 20 ms. Suite without Docker
+  (`-m "not integration"`, Docker was down): 1,004 passed. A first attempt without the marker
+  hung in `test_lake.py`'s Postgres fixture (Docker down) and was cut off by pytest-timeout;
+  that test is marked integration and is for step 4.
+- **Step 2 DONE** (`fa25e67`): 5x pre-registered (EXPERIMENTS.md section 6 item 4 (c)-(d),
+  `equivalence.yaml` header) before any 5x run; plan 48 runs, 32 done (the existing runs still
+  hash-match). Diagnosis of the 20x failure recorded above.
+- **Step 3 STOPPED, 23:25.** Docker Desktop started (it was down), Kafka and Flink only,
+  healthy, 1 TaskManager; mains power; 7.0 GB host RAM available before Docker started. Stage 1
+  started at `fa25e67` with keep-awake at 23:25 and began the 5x reference
+  (`reference-6e4223045f-r0`). The RAM watcher's first sample, 23:25:58, read **234 MB
+  available**; re-measured 126 / 278 / 312 MB over 30 s (Available MBytes 204-304, 82 %
+  committed; vmmemWSL 5.8 GB). That is the rule's STOP condition, and no conservative way to
+  continue under it exists (continuing would be running below the floor; the earlier stall
+  runs had 3.1-3.6 GB with the same two services, so the host itself has less to spare
+  tonight). Stopped: the runner was killed, its Flink job cancelled (CANCELED), the partial
+  run (inputs only, nothing exported) moved to `runs/_discarded/equivalence-attempt-4/` with a
+  note, and Kafka and Flink stopped; Docker Desktop left running, idle. With Kafka and Flink
+  idle and the job cancelled the host had 2.0 GB available.
+- **Not done:** steps 3 (no 5x run completed), 4, 5, 6, 7. No speed chosen, no freeze, no tag,
+  no gate, no Eva run. Nothing scored.
+- **To resume:** free host memory first (about 4 GB available with Docker up and idle would
+  keep a running 5x job above 2 GB; tonight a job cost about 1.8 GB), then
+  `run_matrix.py stage1 experiments/pifa/configs/equivalence.yaml` at `fa25e67` or a
+  descendant with no change to the Stage-1 path: it resumes, 32 done, 16 to make (about 1.75 h).
+
 ### Equivalence check (B-12) (2026-11-08/09): 20x NOT EQUIVALENT; 5x pre-registered
 
 **Result** (`results/equivalence/equivalence.{csv,json}`, protocol EXPERIMENTS.md section 6 item
@@ -745,7 +781,10 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
-| 2026-11-09 | (this commit) | **CAAS sensitivity sweep (ADR-071 as amended): defaults kept at both levels.** 12 settings per level scored on caas_v2_val's 9 Tuning runs (no new pipeline runs). Window: `caas-PASK` kept because its interval overlaps the best's (`horizon_ms` 60000, 33 errors against 58); kappa 0, w_late 0 and a 10 s horizon are worse outright. Point: `caas-pt-PS` kept; the horizon moves only time to confirm (25-75 s). |
+| 2026-11-09 | (this commit) | **Overnight chain STOPPED at step 3 on the RAM rule.** Host RAM available fell to 126-312 MB as the first 5x B-12 run (the 5x reference) started with Kafka and Flink only; stopped, job cancelled, partial run discarded with a note (error log #29). No 5x run, no speed, no freeze, no tag, no gate, no Eva run. |
+| 2026-11-09 | `fa25e67` | **B-12 second amendment, before any 5x run:** dup5, late5, stall10 at 5x, 5 repeats, plus a 5x reference, against the existing 1x runs; rule fixed: 5x equivalent on every quantity -> Eva at 5x, otherwise Eva at 20x labelled. The 20x diagnosis recorded. |
+| 2026-11-09 | `c4e8108` | **Replay producer linger scaled with the speed** (ADR-058 amended): 20 ms at 1x unchanged, 4 ms at 5x, 1 ms at 20x. Three tests fail on the old code; 1,004 non-integration tests pass. |
+| 2026-11-09 | `5064d43` | **CAAS sensitivity sweep (ADR-071 as amended): defaults kept at both levels.** 12 settings per level scored on caas_v2_val's 9 Tuning runs (no new pipeline runs). Window: `caas-PASK` kept because its interval overlaps the best's (`horizon_ms` 60000, 33 errors against 58); kappa 0, w_late 0 and a 10 s horizon are worse outright. Point: `caas-pt-PS` kept; the horizon moves only time to confirm (25-75 s). |
 | 2026-11-09 | `fe116fe` | **Equivalence check (B-12): NOT EQUIVALENT.** stall10's 10 runs at `af8c945` (32 of 32 runs good), scored, calibrated, checked under the amended protocol. Alerts per series, disposition fractions and completeness pass under all three conditions; the mean watermark lag fails under all three (outright under dup5 and late5, about +0.4 s at 20x) and `late_count` is not shown equivalent under late5 and stall10. The pre-registered consequence (run at the slowest passing speed, or label 20x separately) is the architect's to choose. |
 | 2026-11-09 | `258a9f2` | **Equivalence check (B-12): Stage 1 done at `55c6747`, not scored.** 22 of 22 runs, each observing exactly its sends, 0 restores. Two runs were lost to host suspends (idle standby; then a critical battery) and redone; the discarded runs are kept with notes. `equivalence.yaml` unchanged; checked against today's code before any run. |
 | 2026-11-08 | `ccd90e2` | **`full.yaml` committed as a DRAFT** (not frozen, not run): ADR-083's matrix on the 60 Eva series, R = 2, mitigations by input level, `shards: 3`, the floor per late policy. `run_matrix.py plan`: 14 conditions x 2 repeats, 34 Stage-1 runs (32 through the pipeline, 2 derived), 30 (detector, mitigation) pairs as 90 array tasks. Full suite with Docker after the four build-list commits: 1,070 passed. |
@@ -888,6 +927,7 @@ is not hit twice.
 | 15 | Every window of a replay graded `critical` | Lag is measured against the wall clock, so replaying a topic recorded minutes ago honestly reports minutes of lag. True, but it is a fact about the data's age, not a live disturbance -- and it would have made conditioning suppress everything. | Added `--ignore-lag` for replays and benchmarks; live runs still grade on lag. The measurement stays in the record either way; only the severity judgement changes. |
 | 27 | Two 1x equivalence runs failed `check_complete` (4,773 of 5,272 and 4,263 of 5,021 observations), producer up to 26,450 s behind schedule | The host was suspended mid-run: Modern Standby on the idle timeout (20:04-20:26), then a critical-battery sleep and hibernate (01:52-09:13). A 1x run is 31 min of wall clock, so an idle timeout lands inside it. Not a pipeline fault: the runner refused the runs as designed and nothing was exported. | Failed runs moved to `runs/_discarded/` with notes and redone. Long runs now hold a keep-awake request (`SetThreadExecutionState`, system and display required) for the life of the Stage 1 process. That cannot override a critical battery or a closed lid, so an overnight run must also be on mains power. |
 | 28 | The first stall10 1x run (`u3-stall10-1x-r0`, B-12 Stage 1 at `af8c945`) failed about 22 min in: every Kafka client timed out for 45-60 s, drain probes failed with "Broker transport failure", a Flink REST call timed out | A `docker compose up -d` from a VS Code terminal at 11:26:44 (the architect's, confirmed) started Postgres, ClickHouse and MinIO beside Kafka and Flink. The full stack does not fit the 8 GB Docker VM, and the host had 0.9 GB free. No power event; keep-awake was held. Nothing was exported. | Run moved to `runs/_discarded/equivalence-attempt-3/` with a note. Docker Desktop restarted, Kafka and Flink only brought up, host RAM freed to 3.1 GB available before the restart, and the 10 stall runs redone (16:34-19:20). Not guarded in code: Stage 1 does not check which other containers are up. |
+| 29 | Host RAM available fell to 126-312 MB as the first 5x B-12 run started (Kafka and Flink only) | Docker's VM (vmmemWSL 5.8 GB) plus a running job's fresh TaskManager, on a host with about 2 GB to spare with the services idle; the stall runs earlier the same day had 3.1-3.6 GB. Not a pipeline fault. | Stopped under the overnight rule (RAM < 2 GB): runner killed, job cancelled, the partial run moved to `runs/_discarded/equivalence-attempt-4/` with a note, Kafka and Flink stopped. The chain halts at step 3; resume needs more free host memory first. |
 
 ---
 
