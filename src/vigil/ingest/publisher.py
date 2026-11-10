@@ -18,6 +18,10 @@ from confluent_kafka import KafkaException, Producer
 from vigil.context import ContextEvent
 from vigil.readings import Reading
 
+# The live producer's batching wait. A replay faster than real time divides it by its speed
+# (vigil.pifa.pipeline_run, ADR-058), so it is named once here for both.
+LIVE_LINGER_MS = 20
+
 
 @dataclass
 class PublishCounters:
@@ -49,7 +53,7 @@ class ReadingPublisher:
         bootstrap: str,
         topic: str,
         *,
-        linger_ms: int = 20,
+        linger_ms: int = LIVE_LINGER_MS,
         batch_size: int = 1 << 20,
         counters: PublishCounters | None = None,
     ) -> None:

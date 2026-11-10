@@ -67,6 +67,7 @@ def test_processing_time_constants_are_divided_by_the_replay_speed():
         "checkpoint_interval_ms": 1_000,
         "watermark_interval_ms": 20,
         "bundle_time_ms": 100,
+        "producer_linger_ms": 2,
     }
     assert config.floored() == []
     args = config.job_args("i", "o", "b")
@@ -74,6 +75,25 @@ def test_processing_time_constants_are_divided_by_the_replay_speed():
     assert pairs["--idle-timeout-ms"] == "3000"
     assert pairs["--bundle-time-ms"] == "100"
     assert pairs["--watermark-interval-ms"] == "20"
+
+
+def test_the_replay_producer_lingers_as_live_at_1x_and_scaled_faster():
+    # B-12's diagnosis found the producer's 20 ms linger was the one processing-time constant
+    # ADR-058 left unscaled. At 1x it must stay exactly the live producer's.
+    from vigil.ingest.publisher import LIVE_LINGER_MS
+
+    assert LIVE_LINGER_MS == 20
+    linger = {
+        s: PipelineRunConfig(run_id="r", speedup=s).processing_time_settings()["producer_linger_ms"]
+        for s in (1.0, 5.0, 20.0)
+    }
+    assert linger == {1.0: 20, 5.0: 4, 20.0: 1}
+    unscaled = PipelineRunConfig(run_id="r", speedup=20.0, time_scaled=False)
+    assert unscaled.processing_time_settings()["producer_linger_ms"] == 20
+    assert PipelineRunConfig(run_id="r", speedup=20.0).floored() == []
+    # The job never sees it: it is the replay's producer setting, not a Flink flag.
+    args = PipelineRunConfig(run_id="r", speedup=20.0).job_args("i", "o", "b")
+    assert not [a for a in args if "linger" in a]
 
 
 def test_a_floor_that_binds_is_reported_rather_than_hidden():
@@ -519,8 +539,11 @@ def fake_pipeline(monkeypatch, no_wait):
         monkeypatch.setattr(pr.flink_cluster, name, fn)
 
     class Publisher:
-        def __init__(self, bootstrap, topic, counters):
+        lingers: list = []
+
+        def __init__(self, bootstrap, topic, *, linger_ms=None, counters=None):
             self.counters = counters
+            Publisher.lingers.append(linger_ms)
 
         def publish(self, reading, partition=None):
             self.counters.produced += 1
@@ -590,6 +613,23 @@ def test_every_post_run_broker_probe_outlasts_a_transient_broker_loss(fake_pipel
     assert attempts["scores/tally"] == 2
     assert attempts["observed/count"] == 2
     assert attempts["readings/count"] == 2
+
+
+def test_the_replay_publisher_is_built_with_the_runs_scaled_linger(fake_pipeline, tmp_path):
+    schedule, _ = fake_pipeline
+    topics = {k: f"pifa.r.{k}" for k in ("readings", "scores", "observed", "windows")}
+    for speed in (1.0, 20.0):
+        config = PipelineRunConfig(
+            run_id="r",
+            speedup=speed,
+            drain_idle_s=0.0,
+            fresh_taskmanager=False,
+            delivery_mode=DeliveryMode.AT_LEAST_ONCE,
+        )
+        pr._run_on_topics(
+            schedule, config, topics, [], bootstrap="b", partitions=2, out_dir=tmp_path / str(speed)
+        )
+    assert pr.ReadingPublisher.lingers == [20, 1]
 
 
 # -- the score tally: end of partition is normal, a real error is not ----------------------

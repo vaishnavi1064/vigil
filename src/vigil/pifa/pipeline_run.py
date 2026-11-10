@@ -27,7 +27,7 @@ from confluent_kafka import KafkaError, KafkaException
 
 from vigil.chaos.faults import FlinkTaskManagerKill, wait_until
 from vigil.delivery import DeliveryMode, consumer_isolation
-from vigil.ingest.publisher import PublishCounters, ReadingPublisher
+from vigil.ingest.publisher import LIVE_LINGER_MS, PublishCounters, ReadingPublisher
 from vigil.pifa import flink_cluster
 from vigil.pifa.delivery_check import ScoreDuplicateTally
 from vigil.pifa.injectors import Emission, balanced_partitions, kafka_partition
@@ -81,6 +81,7 @@ _FLOORS = {
     "checkpoint_interval_ms": 500,
     "watermark_interval_ms": 5,
     "bundle_time_ms": 5,
+    "producer_linger_ms": 1,
 }
 
 
@@ -118,6 +119,9 @@ class PipelineRunConfig:
             # Flink's auto-watermark interval and PyFlink's bundle time, at their defaults.
             "watermark_interval_ms": 200,
             "bundle_time_ms": 1_000,
+            # The replay producer's batching wait, the one processing-time constant outside
+            # the job (amended 2026-11-09; B-12 diagnosis).
+            "producer_linger_ms": LIVE_LINGER_MS,
         }
 
     def processing_time_settings(self) -> dict[str, int]:
@@ -388,7 +392,12 @@ def _run_on_topics(
     flink_cluster.wait_running(jid)
 
     counters = PublishCounters()
-    publisher = ReadingPublisher(bootstrap, topics["readings"], counters=counters)
+    publisher = ReadingPublisher(
+        bootstrap,
+        topics["readings"],
+        linger_ms=config.processing_time_settings()["producer_linger_ms"],
+        counters=counters,
+    )
     placement = (
         balanced_partitions((e.channel for e in schedule), partitions)
         if config.balanced_partitions

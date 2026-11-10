@@ -417,6 +417,19 @@
 **Alternatives:** replay at speed 1 always (rejected: weeks of wall clock for the full matrix); keep the live settings and report the lag (rejected: every late/on-time classification would then depend on the replay speed rather than on the fault, which is what the first runs showed); simulate the pipeline instead of running it (rejected: the measurement is of the pipeline that exists); give each replayed channel its own partition (rejected: the partition count would then vary with the dataset, and partition-level behaviour such as idleness would vary with it).
 **Consequences:** Measured on the same faulted schedule (`experiments/pifa/results/watermark-calibration.json`): median watermark lag **47.0 s untuned at speed 20, 8.0 s scaled at speed 20, 7.0 s scaled at speed 5, 7.0 s at speed 1 with live settings**; readings arriving before any watermark fell from 5,079 to 86. The readings the injector delayed (median delay 12.0 s) went from 76 of 720 behind the watermark to 590, and their fates at scaled speed 20 (371 in, 293 partly in, 39 dropped, 17 re-fired) are close to scaled speed 5 (366, 286, 38, 30) -- so with scaling the result depends on the fault rather than on the replay speed, to within run-to-run variation that has not yet been bounded. Costs: at speed 20 the checkpoint interval is exactly at its 500 ms floor, so faster replays would make commits relatively rarer than live; a 50 ms bundle costs throughput in the Python worker; and two runs of one schedule do not produce identical dispositions (scheduling is real), so conditions must be replicated rather than run once.
 
+**Amendment, 2026-11-09 (architect): the replay producer's linger is scaled too.** B-12's
+diagnosis (docs/PROGRESS.md, "Equivalence check (B-12)") audited every processing-time constant
+and client setting on the replay path. One was missed above: the replay producer's `linger.ms`,
+20 ms live (`vigil.ingest.publisher.LIVE_LINGER_MS`), was 20 ms at every speed, so at 20x a send
+could wait 400 ms of event time before leaving the producer. It is now divided by the speed like
+the rest (`producer_linger_ms` in `processing_time_settings`, floor 1 ms): 20 ms at 1x, unchanged,
+4 ms at 5x, 1 ms at 20x. It is the producer's setting, not the job's, so no job flag changes. It
+was not the cause of B-12's watermark gap: a uniform send delay moves the readings and the
+watermark built from them together. That gap is a fixed wall-clock overhead at PyFlink's bundle
+ends (about 8-14 ms), which no constant can scale, and is item (3)'s kind of unscalable cost.
+Runs before this amendment (`55c6747`, `af8c945` and earlier) used 20 ms at every speed; at 1x
+nothing differs.
+
 ## ADR-059 - The scoring job's default late handling re-scores closed windows; window-operator policies sit beside it
 **Status:** accepted (PIFA Phase 2); its default superseded by ADR-061
 **Context:** `docs/CORRECTNESS.md` section 3 said a late event is counted and dropped, never folded into a window that has already been scored. That is true of the Python windower. The first late-data run through the Flink job scored **8 already-scored windows a second time**, each with a different score, under exactly-once and with no crash. The cause is the job's timer bookkeeping: `next_window_timer` is cleared when a timer fires, so a late reading that arrives before the next in-order one registers a timer at a boundary the watermark has already passed; Flink fires it on the next watermark, and the window is scored again on whatever is still buffered and folded into the reference a second time. The section 3a parity measurement was on in-order data and could not have seen it.
