@@ -470,11 +470,44 @@ no floor binding; `equivalence_check.py` reads only columns today's exports carr
   still finds all 22 existing runs done, so their condition hashes are unchanged). Each run's
   `run_meta.json` records its own commit.
 
-### CAAS sensitivity sweep (ADR-071, amended 2026-11-09): CONFIGURED, not scored
+### CAAS sensitivity sweep (ADR-071, amended 2026-11-09): DEFAULTS KEPT at both levels
 
+**Result** (`results/sensitivity/sensitivity.csv`): the rule keeps `caas-PASK` (window) and
+`caas-pt-PS` (point). Errors are pipeline false alarms plus pipeline misses, summed over the 8
+Tuning conditions (and, at window level, both detectors) per series; the interval is a
+bootstrap over the 24 series.
+
+| level | setting | errors | 95 % interval | median time to confirmed alert | overlaps best |
+|---|---|---|---|---|---|
+| window | **default** (`caas-PASK`) | 58 | 35-86 | 37.0 s | yes, **chosen** |
+| window | horizon_ms 60000 (best) | 33 | 20-52 | 37.0 s | best |
+| window | protect_completeness 0.9 / 0.95 | 46 / 48 | 25-72 / 26-76 | 37.0 s | yes |
+| window | kappa 2.0 / 4.0 / 0.5 | 50 / 56 / 71 | 30-74 / 32-85 / 48-99 | 37.0 / 36.5 / 37.0 s | yes |
+| window | w_late 1.0 | 51 | 30-77 | 37.0 s | yes |
+| window | confirm_completeness 0.9 / 0.95 | 76 / 76 | 46-111 / 44-113 | 36.5 / 37.0 s | yes |
+| window | w_late 0.0 | 84 | 56-115 | 36.5 s | **no** |
+| window | kappa 0.0 | 99 | 66-137 | 37.0 s | **no** |
+| window | horizon_ms 10000 | 102 | 68-140 | 29.5 s | **no** |
+| point | **default** (`caas-pt-PS`) | 82 | 25-150 | 45.0 s | yes, **chosen** |
+| point | horizon_ms 60000 | 82 | 25-150 | 75.0 s | yes |
+| point | horizon_ms 10000 | 84 | 27-153 | 25.0 s | yes |
+| point | the other 10 rows | 82 | 25-150 | 45.0 s | "no effect" |
+
+- **What the rule hides at window level.** `horizon_ms` 60000 has 43 % fewer errors than the
+  default (33 against 58) at the same median time to confirm. The intervals overlap, so under
+  the amended rule the default stays; the sweep does not show 60 s is better, and it does not
+  show it is not. Three settings are worse with intervals clear of the best's: no adaptive
+  threshold (kappa 0), no late weight (w_late 0) and a 10 s horizon. Those are the sweep's
+  firm findings: the adaptive threshold and the late term each earn their place on Tuning.
+- **At point level the horizon only moves delay.** Errors are 82 / 84 / 82 at 10 / 30 / 60 s;
+  median time to confirm is 25 / 45 / 75 s. The 10 "no effect" rows came out identical to the
+  default to the last digit, as `point_reads` predicts with P2 off.
+- **Cost:** scoring 998 s (12 of 16 tasks new, 108 units; 36 reused from caas_v2_val's
+  `none` and default), calibration added zscore-point's 24 thresholds and left the existing
+  two files byte-identical (sha256 checked), analysis 53 min wall.
 - **Config:** `configs/sensitivity.yaml` (`b24a3ad`), named `caas_v2_val`, so its 9 Tuning
-  runs at `45525bc` are reused with matching hashes (a test checks this). 16 scoring tasks, 9
-  of which are new directories; results go to `results/sensitivity/` (`analyze.out`).
+  runs at `45525bc` are reused with matching hashes (a test checks this). 16 scoring tasks;
+  results go to `results/sensitivity/` (`analyze.out`).
 - **Rule:** ADR-071's, with the readings of its 2026-11-09 amendment (`091d766`): one setting
   per input level; the default kept whenever its error interval overlaps the best's.
   Implemented by `sensitivity_table`.
@@ -689,7 +722,8 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
-| 2026-11-09 | (this commit) | **Equivalence check (B-12): NOT EQUIVALENT.** stall10's 10 runs at `af8c945` (32 of 32 runs good), scored, calibrated, checked under the amended protocol. Alerts per series, disposition fractions and completeness pass under all three conditions; the mean watermark lag fails under all three (outright under dup5 and late5, about +0.4 s at 20x) and `late_count` is not shown equivalent under late5 and stall10. The pre-registered consequence (run at the slowest passing speed, or label 20x separately) is the architect's to choose. |
+| 2026-11-09 | (this commit) | **CAAS sensitivity sweep (ADR-071 as amended): defaults kept at both levels.** 12 settings per level scored on caas_v2_val's 9 Tuning runs (no new pipeline runs). Window: `caas-PASK` kept because its interval overlaps the best's (`horizon_ms` 60000, 33 errors against 58); kappa 0, w_late 0 and a 10 s horizon are worse outright. Point: `caas-pt-PS` kept; the horizon moves only time to confirm (25-75 s). |
+| 2026-11-09 | `fe116fe` | **Equivalence check (B-12): NOT EQUIVALENT.** stall10's 10 runs at `af8c945` (32 of 32 runs good), scored, calibrated, checked under the amended protocol. Alerts per series, disposition fractions and completeness pass under all three conditions; the mean watermark lag fails under all three (outright under dup5 and late5, about +0.4 s at 20x) and `late_count` is not shown equivalent under late5 and stall10. The pre-registered consequence (run at the slowest passing speed, or label 20x separately) is the architect's to choose. |
 | 2026-11-09 | `258a9f2` | **Equivalence check (B-12): Stage 1 done at `55c6747`, not scored.** 22 of 22 runs, each observing exactly its sends, 0 restores. Two runs were lost to host suspends (idle standby; then a critical battery) and redone; the discarded runs are kept with notes. `equivalence.yaml` unchanged; checked against today's code before any run. |
 | 2026-11-08 | `ccd90e2` | **`full.yaml` committed as a DRAFT** (not frozen, not run): ADR-083's matrix on the 60 Eva series, R = 2, mitigations by input level, `shards: 3`, the floor per late policy. `run_matrix.py plan`: 14 conditions x 2 repeats, 34 Stage-1 runs (32 through the pipeline, 2 derived), 30 (detector, mitigation) pairs as 90 array tasks. Full suite with Docker after the four build-list commits: 1,070 passed. |
 | 2026-11-08 | `cd6293c`, `c73d86c` | **ADR-083's Holm families in the analysis.** (a) `against_floor` takes a floor per late policy, with each policy its own Holm family. (b) `paired()` keeps RQ4 (CAAS against the baselines only) and the ablation (CAAS against its own variants) apart; a new `oneoff` grid gives the window ablation, C = 5, and the point ablation, C = 7; zscore-point's RQ4 family is 6. (c) `pool_batches` behind a `batches` flag, for the gate's fallback. Six new tests fail on the old code; one existing test drops a CAAS variant from RQ4's family. METRICS.md section 9 follows in `c73d86c`: `cd6293c`'s message claimed it, but that edit had been left out. |
