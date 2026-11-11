@@ -510,6 +510,31 @@ gate failure, **RAM < 2 GB**, or anything unexpected; no questions overnight.
   since every startup transient trips it and kills a 1.75 h chain in its first minute). The
   3.5 GB start gate is unchanged, and a real starvation like last night's 126 MB still stops
   the chain within a minute. The watcher implements this and the reference is redone under it.
+- **Fourth attempt, 2026-11-10 23:42, STOPPED on a sustained breach; the VM ratchet found.** The
+  run was restarted **without re-running the step-0 idle measurement**, which was an
+  implementation error: the watcher's first sample, 23:42:01, already read 1,943 MB, below both
+  the floor and the 3.5 GB gate, so the run should never have started. Memory fell 1,943 ->
+  1,879 -> 1,243 MB and the amended sustained rule fired at 23:42:31. Stopped, job
+  `eeb2321229caa42be47c3bbafca50649` CANCELED, the partial run (inputs only) discarded to
+  `runs/_discarded/equivalence-attempt-6/` with a note.
+  **The finding:** Docker's VM ratchets and does not give memory back. Host available tracks the
+  VM's size almost exactly on this 16 GB machine -- VM absent 8.17 GB available, VM 4.49 GB ->
+  3.63-3.74 GB (the gate passed), VM 5.46 GB -> 2.61 GB, VM 7.02 GB -> 1.25 GB -- so the desktop
+  and OS baseline is about 7.8 GB and a job needs the VM at about 7 GB. **A 2 GB floor and a
+  running job cannot both hold on this host.** Stopping the containers does not recover it; only
+  fully releasing the VM does. The gate must therefore be re-measured before every start, which
+  is the lesson of this attempt.
+- **Architect's decision, awake, 2026-11-11 00:00: floor lowered to 1 GB, run tonight.** The
+  run-time floor is 1 GB on a sustained breach (three samples, 45 s); the 3.5 GB start gate is
+  unchanged and is re-measured before every start. Tonight's job ran at 1.2-1.8 GB without
+  failing and the known-bad case was 126 MB, an order of magnitude lower. **Accepted cost,
+  recorded as a threat in EXPERIMENTS.md section 6 item 4:** the 1x and 20x arms ran with
+  3.1-3.6 GB available and the 5x arm runs with 1.2-1.8 GB, so the arms did not execute under
+  the same host conditions, and the mean watermark lag -- the quantity that already failed at
+  20x -- is the one memory pressure could perturb. A 5x failure on watermark lag cannot be
+  attributed cleanly between speed and memory; a 5x pass on it is the stronger reading. Rejected:
+  freeing the desktop baseline first (the architect's call was to run tonight), capping the
+  Docker VM (changes the recorded environment between arms), and deferring to Explorer.
 - **Superseded, the 22:39 conclusion:** the gate was called unreachable on this host. That held
   only while Chrome and the Docker VM's earlier allocation were resident; with the applications
   actually closed and the VM released, the host clears the gate by about 0.2 GB. The arithmetic
@@ -1000,6 +1025,7 @@ is not hit twice.
 | 29 | Host RAM available fell to 126-312 MB as the first 5x B-12 run started (Kafka and Flink only) | Docker's VM (vmmemWSL 5.8 GB) plus a running job's fresh TaskManager, on a host with about 2 GB to spare with the services idle; the stall runs earlier the same day had 3.1-3.6 GB. Not a pipeline fault. | Stopped under the overnight rule (RAM < 2 GB): runner killed, job cancelled, the partial run moved to `runs/_discarded/equivalence-attempt-4/` with a note, Kafka and Flink stopped. The chain halts at step 3; resume needs more free host memory first. |
 | 30 | Resuming the overnight chain (2026-11-10 06:20), the host had 1,892-1,994 MB available over 2 min with Kafka and Flink up and idle, below the architect's 3.5 GB start gate and the 2 GB stop rule | Docker's VM (vmmemWSL 5.4 GB, of which the three containers report 1.9 GB) beside the desktop's own use (VS Code, Chrome, Edge, svchost about 4.2 GB together). Not a pipeline fault. | Not started: Kafka and Flink stopped, Docker Desktop left idle, nothing discarded. Freeing the memory needs the architect (close applications, or cap or restart the Docker VM). |
 | 31 | With the applications closed and WSL shut down (2026-11-10 22:39), Kafka and Flink idle still left only 2,436-2,635 MB available, under the architect's 3.5 GB start gate | Structural, not transient: of the host's 16.0 GB the desktop and OS hold about 9 GB (6.9 GB is available with Docker stopped) and Docker's VM takes 4.1-4.7 GB to run containers reporting 1.9 GB. A job needs about 1.8 GB beyond idle, so starting would have breached the 2 GB stop rule mid-run. Not a pipeline fault. | Not started: Kafka and Flink stopped, Docker Desktop left idle, nothing discarded. Resuming needs an architect decision between freeing about 1.1 GB more of host memory, lowering the gate, capping the Docker VM (and accepting a changed environment between the 1x and 5x arms), or moving Stage 1 to Explorer. |
+| 32 | The 5x Stage 1 passed the 3.5 GB start gate at 23:00, then breached the RAM floor twice: a startup transient to 1,834 MB at 23:02, and a sustained 1,943 -> 1,243 MB at 23:42 | Docker's VM ratchets: it grew from 4.49 GB at the idle gate to 7.02 GB after one job and kept it, and host available tracks it almost exactly (VM absent 8.17 GB free; 4.49 -> 3.69; 5.46 -> 2.61; 7.02 -> 1.25). With a 7.8 GB desktop baseline on 16 GB, a job and a 2 GB floor cannot both hold. The 23:42 start was also my error: the step-0 idle measurement was not re-run, and would have read 1.9 GB. | Two partial runs (inputs only) discarded to `_discarded/equivalence-attempt-5` and `-6` with notes; jobs CANCELED; the 32 good runs untouched. Floor amended to a sustained breach (`a2209b2`), then lowered to 1 GB by the architect with the arm-comparability cost recorded as a threat; the gate is re-measured before every start. |
 
 ---
 

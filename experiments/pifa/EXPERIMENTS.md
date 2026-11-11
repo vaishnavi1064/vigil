@@ -158,6 +158,20 @@ Decided already:
      all three conditions, the Eva matrix runs at 5x; otherwise it runs at 20x and is reported
      as a separate, labelled time-scaled configuration (the second branch below). No other
      speed is tried.
+   - **Host memory during the 5x runs, recorded 2026-11-11 (architect's decision), a threat
+     this check carries into its result:** the 1x and 20x runs were made with 3.1-3.6 GB of host
+     memory available; the 5x runs were made with roughly 1.2-1.8 GB, because Docker's VM grows
+     to about 7 GB to serve a job on a 16 GB host whose desktop baseline is about 7.8 GB. The
+     architect lowered the run-time floor from 2 GB to 1 GB to let the 5x arm run at all,
+     knowing the alternative was not running it. **The two arms of the comparison therefore did
+     not execute under the same host conditions, and the quantity most exposed is the mean
+     watermark lag** -- the one that already failed at 20x -- since memory pressure perturbs
+     scheduling and so bundle timing. A 5x failure on watermark lag cannot be cleanly attributed
+     between replay speed and host memory, and must be reported with that ambiguity rather than
+     as evidence about speed alone; a 5x pass on it is the stronger reading, since the pressure
+     would push the lag up, not down. Rejected alternatives: capping the Docker VM (it changes a
+     recorded property of the environment, EXPERIMENTS.md section 6 item 1, between the arms)
+     and deferring Stage 1 to a host with the memory.
    If the check fails, the full matrix runs at the slowest speed that passes, or the paper
    reports 20x results as a separate, labelled configuration.
 5. **Run-to-run variability.** The pipeline's scheduling is real, so repeated runs differ.
