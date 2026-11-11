@@ -490,7 +490,31 @@ gate failure, **RAM < 2 GB**, or anything unexpected; no questions overnight.
   conservative, so the chain stopped. Kafka and Flink stopped at 22:43 (3.1 GB available, no
   container running); Docker Desktop left running, idle. No run started, nothing discarded, the
   32 equivalence runs untouched. Error log #31.
-- **To resume:** this needs a decision that is the architect's, not a retry. Either free about
+- **Third attempt, 2026-11-10 22:56, gate PASSED; the floor was amended and the run resumed.**
+  The architect closed Chrome and the host read 8.17 GB available with Docker's VM fully
+  released. Kafka and Flink started (TaskManager registered, 4 slots); over the 2 min idle wait
+  12 samples read **3,626-3,739 MB available** (median 3,685; `\Memory\Available MBytes` agreed
+  at 3,705), **above the 3.5 GB gate**. Stage 1 started at `9419a1f` with keep-awake, skipped
+  the finished 1x reference and began the 5x reference `reference-6e4223045f-r0` (job
+  `a7268fd0c90c592e1f577c6898418250`). At 23:02:07, as the JVM and a fresh TaskManager started,
+  available memory dipped to **1,834 MB**; the watcher's single-sample rule fired and the run
+  was stopped and its job cancelled under the 2 GB rule. Memory had already recovered to
+  2,665 MB by 23:03:30 with the job still running, and 2,794 MB once cancelled, so the steady
+  state of a run on this host is about 2.6-2.8 GB and only the startup transient goes below the
+  floor. The partial run (inputs only) went to `runs/_discarded/equivalence-attempt-5/` with a
+  note; the 32 good runs are untouched.
+  **Architect's decision, awake, 2026-11-10 23:05 (amends the overnight floor):** the 2 GB
+  floor is judged on a **sustained** breach -- three consecutive samples, 45 s -- not a single
+  reading. Rejected: lowering the floor to 1.5 GB (a genuine slide then stops only once it is
+  already deep) and keeping the single-sample rule (which no run on this host can satisfy,
+  since every startup transient trips it and kills a 1.75 h chain in its first minute). The
+  3.5 GB start gate is unchanged, and a real starvation like last night's 126 MB still stops
+  the chain within a minute. The watcher implements this and the reference is redone under it.
+- **Superseded, the 22:39 conclusion:** the gate was called unreachable on this host. That held
+  only while Chrome and the Docker VM's earlier allocation were resident; with the applications
+  actually closed and the VM released, the host clears the gate by about 0.2 GB. The arithmetic
+  below stands as the explanation of why it was so tight.
+- **To resume if it stops again:** this needs a decision that is the architect's, not a retry. Either free about
   1.1 GB more of host memory than tonight (closing Chrome, the NVIDIA overlay and mysqld would
   do it), or lower the gate knowing a run needs roughly 1.8 GB on top of idle, or accept a
   smaller Docker VM and the comparability cost of changing it, or move Stage 1 to Explorer.
