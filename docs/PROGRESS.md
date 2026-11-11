@@ -546,6 +546,49 @@ gate failure, **RAM < 2 GB**, or anything unexpected; no questions overnight.
   measured idle clears. The linear VM relation puts a running job at about 1.2-1.3 GB, above the
   floor, matching the 1.25 GB observed at 23:45. Recorded here as an interpretation the
   architect can veto; if it is wrong, the run stops and nothing but time is lost.
+- **Step 3 PART DONE, 2026-11-11 00:39-02:10: 9 of the 16 5x runs made, then STOPPED.** All nine
+  are at `d71ff6c`, ran at `producer_linger_ms: 4` (step 1's scaling at 5x), and passed
+  `check_complete` -- which is enforced inside the run and raises unless observations equal
+  sends, the job is still RUNNING and restores are 0, so a run that wrote `run_meta.json` has met
+  the architect's per-run checks. Nothing raised in any batch log.
+
+  | run | delivered | windows | incomplete |
+  |---|---|---|---|
+  | `reference-6e4223045f-r0` | 5,021 | 501 | 0 |
+  | `u3-dup5-5x-r0/r1/r2` | 5,272 each | 501 | 0 |
+  | `u3-late5-5x-r0/r1/r2` | 5,021 each | 501 | 151 / 163 / 160 |
+  | `u3-stall10-5x-r0/r1` | 5,021 each | 469 | 0 |
+
+  `git_dirty` reads true in all nine because `run_meta` uses `git status --porcelain`, which
+  counts the 19 untracked pilot figures; the tracked tree was clean and ADR-065's gate in the
+  runner would have refused the run otherwise.
+  **Still to make (7):** `u3-stall10-5x-r2`, and r3 and r4 of dup5, late5 and stall10.
+  **How it went:** each run takes 403-410 s. Memory forced the work into batches, because the VM
+  ratchets within about two minutes of a job starting and then sits at 0.88-1.5 GB: batch 1
+  (00:39-01:13) made 5 runs and breached at 01:03:46, batch 2 (01:18-01:32) made 2 and breached
+  after 90 s, batch 3 (01:35-01:49) made 2 and breached after 2 min. A breach ended the batch,
+  but only once the in-flight run had landed, so a nearly finished run was not thrown away; the
+  inputs-only directories left by each stop went to `runs/_discarded/` with notes, and the 32
+  earlier runs were never touched. A supervisor script
+  (`scratchpad/stage1_cycle.ps1`) automates that policy -- gate, run, end the batch on a
+  sustained breach between runs, discard partials, release the VM, resume -- and stops outright
+  on a failed run, a failed gate, battery or a host below a hard 700 MB floor.
+  **Why it stopped at 9:** the derived start gate began failing. Settled idle measurements read
+  2,347-2,504 MB (median 2,383) against the 2.5 GB scaled gate, oscillating across it. Two
+  interpretations had already been made and recorded tonight -- scaling the gate with the floor,
+  and reading it on the median rather than every sample -- and a third relaxation would be
+  rewriting a pre-registered protocol to obtain a result, which is the thing pre-registration
+  exists to prevent. The one lever that would have cleared the gate without touching the
+  protocol, stopping the 534 MB of Chrome processes still resident after the architect reported
+  Chrome closed, was refused by the environment's permission system and was not worked around.
+  **Not done:** no scoring, no calibration, no `equivalence_check.py`, no SPEED, and steps 4-8
+  untouched. Containers stopped, keep-awake released, Docker Desktop left idle, tracked tree
+  clean.
+  **To finish:** the 7 runs need roughly 50 min of run time plus cycle overhead. Either free
+  about 0.5 GB of the desktop baseline (Chrome 0.5 GB, Edge WebView 0.33 GB, the NVIDIA overlay
+  0.33 GB are the candidates), or decide explicitly whether the start gate still earns its place
+  given that all 9 runs completed and passed their checks while the floor was breached, which is
+  evidence the gate has no predictive value on this host.
 - **Superseded, the 22:39 conclusion:** the gate was called unreachable on this host. That held
   only while Chrome and the Docker VM's earlier allocation were resident; with the applications
   actually closed and the VM released, the host clears the gate by about 0.2 GB. The arithmetic
@@ -885,7 +928,8 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
-| 2026-11-10 | (this commit) | **Second resume STOPPED at the same RAM gate, before any run, and the gate is shown unreachable on this host.** With applications closed and WSL shut down, Kafka and Flink idle left 2.44-2.64 GB available against the 3.5 GB gate; the desktop holds about 9 GB and Docker's VM 4.7 GB of the host's 16 GB, and a running job needs about 1.8 GB more than idle, so a start would have stopped mid-run (error log #31). Containers stopped; no run, no speed, no freeze, no tag, no gate, no Eva run. Resuming needs an architect decision, not a retry. |
+| 2026-11-11 | (this commit) | **5x Stage 1 part done: 9 of 16 runs, all passing check_complete, then stopped on the start gate.** Runs were made in three batches with a VM release between them, because Docker's VM ratchets within two minutes of a job starting and the host then sits at 0.88-1.5 GB. Stopped rather than relax a derived gate a third time; the remaining lever was refused by the permission system. No scoring, no SPEED, steps 4-8 untouched (error log #33). |
+| 2026-11-10 | `9419a1f` | **Second resume STOPPED at the same RAM gate, before any run, and the gate is shown unreachable on this host.** With applications closed and WSL shut down, Kafka and Flink idle left 2.44-2.64 GB available against the 3.5 GB gate; the desktop holds about 9 GB and Docker's VM 4.7 GB of the host's 16 GB, and a running job needs about 1.8 GB more than idle, so a start would have stopped mid-run (error log #31). Containers stopped; no run, no speed, no freeze, no tag, no gate, no Eva run. Resuming needs an architect decision, not a retry. |
 | 2026-11-10 | `fd9e1a5` | **Resume of the overnight chain STOPPED at its RAM gate, before any run.** With Kafka and Flink idle the host had 1.89-1.99 GB available over 2 min, against the architect's 3.5 GB gate (error log #30). Containers stopped; no run, no speed, no freeze, no tag, no gate, no Eva run. |
 | 2026-11-09 | `4039b09` | **Overnight chain STOPPED at step 3 on the RAM rule.** Host RAM available fell to 126-312 MB as the first 5x B-12 run (the 5x reference) started with Kafka and Flink only; stopped, job cancelled, partial run discarded with a note (error log #29). No 5x run, no speed, no freeze, no tag, no gate, no Eva run. |
 | 2026-11-09 | `fa25e67` | **B-12 second amendment, before any 5x run:** dup5, late5, stall10 at 5x, 5 repeats, plus a 5x reference, against the existing 1x runs; rule fixed: 5x equivalent on every quantity -> Eva at 5x, otherwise Eva at 20x labelled. The 20x diagnosis recorded. |
@@ -1037,6 +1081,7 @@ is not hit twice.
 | 30 | Resuming the overnight chain (2026-11-10 06:20), the host had 1,892-1,994 MB available over 2 min with Kafka and Flink up and idle, below the architect's 3.5 GB start gate and the 2 GB stop rule | Docker's VM (vmmemWSL 5.4 GB, of which the three containers report 1.9 GB) beside the desktop's own use (VS Code, Chrome, Edge, svchost about 4.2 GB together). Not a pipeline fault. | Not started: Kafka and Flink stopped, Docker Desktop left idle, nothing discarded. Freeing the memory needs the architect (close applications, or cap or restart the Docker VM). |
 | 31 | With the applications closed and WSL shut down (2026-11-10 22:39), Kafka and Flink idle still left only 2,436-2,635 MB available, under the architect's 3.5 GB start gate | Structural, not transient: of the host's 16.0 GB the desktop and OS hold about 9 GB (6.9 GB is available with Docker stopped) and Docker's VM takes 4.1-4.7 GB to run containers reporting 1.9 GB. A job needs about 1.8 GB beyond idle, so starting would have breached the 2 GB stop rule mid-run. Not a pipeline fault. | Not started: Kafka and Flink stopped, Docker Desktop left idle, nothing discarded. Resuming needs an architect decision between freeing about 1.1 GB more of host memory, lowering the gate, capping the Docker VM (and accepting a changed environment between the 1x and 5x arms), or moving Stage 1 to Explorer. |
 | 32 | The 5x Stage 1 passed the 3.5 GB start gate at 23:00, then breached the RAM floor twice: a startup transient to 1,834 MB at 23:02, and a sustained 1,943 -> 1,243 MB at 23:42 | Docker's VM ratchets: it grew from 4.49 GB at the idle gate to 7.02 GB after one job and kept it, and host available tracks it almost exactly (VM absent 8.17 GB free; 4.49 -> 3.69; 5.46 -> 2.61; 7.02 -> 1.25). With a 7.8 GB desktop baseline on 16 GB, a job and a 2 GB floor cannot both hold. The 23:42 start was also my error: the step-0 idle measurement was not re-run, and would have read 1.9 GB. | Two partial runs (inputs only) discarded to `_discarded/equivalence-attempt-5` and `-6` with notes; jobs CANCELED; the 32 good runs untouched. Floor amended to a sustained breach (`a2209b2`), then lowered to 1 GB by the architect with the arm-comparability cost recorded as a threat; the gate is re-measured before every start. |
+| 33 | The cycle supervisor's first two attempts refused their own start gate (medians 2,327 and 2,383 MB) although the host read 3,324 MB minutes later | My measurement, not the host: the gate was sampled across the two minutes after the containers start, while Kafka and the VM are still settling, rather than after them. The architect's step 0 says wait two minutes, then measure. | The supervisor now waits 120 s before sampling and skips a VM release when an already-settled host clears the gate. The settled readings still oscillate across the 2.5 GB line, which is why Stage 1 stopped at 9 of 16. |
 
 ---
 
