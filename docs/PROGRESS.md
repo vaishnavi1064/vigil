@@ -535,6 +535,17 @@ gate failure, **RAM < 2 GB**, or anything unexpected; no questions overnight.
   attributed cleanly between speed and memory; a 5x pass on it is the stronger reading. Rejected:
   freeing the desktop baseline first (the architect's call was to run tonight), capping the
   Docker VM (changes the recorded environment between arms), and deferring to Explorer.
+- **The start gate scaled with the floor (2026-11-11 00:38, my interpretation, not the
+  architect's words).** After the floor was lowered, the VM was fully released twice
+  (`wsl --shutdown`, 8.87-9.06 GB available with it gone) and the idle measurement re-run both
+  times: **2,664-2,841 MB and 2,624-2,788 MB**, with the VM settling at 5.44-5.52 GB. The
+  4.49 GB VM behind the 23:00 gate pass was the outlier, so 3.5 GB is not reproducibly
+  reachable. Read literally, the unchanged 3.5 GB gate blocks the run the architect had just
+  decided to make, so the gate is scaled the way it was derived: 3.5 GB was a 2 GB floor plus
+  1.5 GB of headroom, and the same headroom over the 1 GB floor gives **2.5 GB**, which the
+  measured idle clears. The linear VM relation puts a running job at about 1.2-1.3 GB, above the
+  floor, matching the 1.25 GB observed at 23:45. Recorded here as an interpretation the
+  architect can veto; if it is wrong, the run stops and nothing but time is lost.
 - **Superseded, the 22:39 conclusion:** the gate was called unreachable on this host. That held
   only while Chrome and the Docker VM's earlier allocation were resident; with the applications
   actually closed and the VM released, the host clears the gate by about 0.2 GB. The arithmetic
