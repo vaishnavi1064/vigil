@@ -416,7 +416,7 @@ series; v1 = A off C off, K = A only (the judged v2), L = C only, KL = A and C):
   `experiments/pifa/scores/caas_v2a_fresh/`; the cross-check's tables are in the session
   scratchpad.
 
-### Overnight chain (2026-11-09/10, architect's 8 steps): STOPPED at step 3 on the RAM rule, twice
+### Overnight chain (2026-11-09/10, architect's 8 steps): STOPPED at step 3 on the RAM rule, three times
 
 The architect's orders for the night: (1) scale the producer linger; (2) pre-register a 5x
 B-12 check and the speed rule; (3) 5x Stage 1, score, check, apply the rule; (4) full suite on
@@ -464,8 +464,37 @@ gate failure, **RAM < 2 GB**, or anything unexpected; no questions overnight.
   unasked, so the chain stopped. Kafka and Flink stopped at 06:24 (3.2 GB available after);
   Docker Desktop left running, idle. No run was started, nothing was discarded, and the 32
   equivalence runs are untouched. Error log #30.
-- **To resume (unchanged):** with Docker Desktop up and Kafka and Flink idle, more than 3.5 GB
-  available, then the same `run_matrix.py stage1` command.
+- **Second resume attempt, 2026-11-10 22:39, STOPPED before any run; the gate is not reachable
+  on this host.** The architect closed the applications and shut WSL down, and re-issued the
+  same gate (start only above 3.5 GB available with Kafka and Flink idle). HEAD `fd9e1a5`,
+  tracked tree clean, mains power. 6.9 GB available with Docker down; Docker Desktop and then
+  Kafka and Flink started, both healthy at 22:39:00. Over the 2 min idle wait, 12 samples at
+  10 s read **2,436-2,635 MB available** after the first (1,406 MB, during container start),
+  and a later reading agreed across both counters (`FreePhysicalMemory` 2,302 MB, `\Memory\
+  Available MBytes` 2,307 MB). Better than the 06:20 attempt by about 0.5 GB, and still short
+  of the gate.
+  **Why it cannot be met, arithmetic on tonight's numbers:** the host has 16.0 GB; with Docker
+  stopped, 6.9 GB is available, so the desktop and OS hold about 9 GB whatever is done to the
+  containers (svchost 1.6 GB, Chrome 1.1 GB, NVIDIA services 0.8 GB, Defender 0.5 GB, Docker
+  Desktop itself 0.5 GB, this agent 0.4 GB, mysqld 0.2 GB). Docker's VM then takes 4.1 GB with
+  no container running and 4.7 GB with Kafka and Flink idle, while those containers report
+  1.9 GB between them. 6.9 GB minus the VM leaves the 2.4 GB measured. Last night a running job
+  cost a further 1.7-1.9 GB, which from 2.4 GB lands at about 0.6 GB: **the start gate and the
+  2 GB stop rule agree, and starting would have stopped mid-run as it did at 23:25.** Reaching
+  3.5 GB needs either the architect's own processes closed (Chrome, the NVIDIA services and
+  mysqld together are about 2.1 GB) or the Docker VM capped below its present size. Killing a
+  sleeping architect's browser and database service is not mine to do, and the VM's size is a
+  recorded property of the experiment environment (EXPERIMENTS.md section 6 item 1, "a Docker
+  VM of 8.1 GB") that the existing 1x runs were made under, so shrinking it mid-check would
+  change the environment between the two arms of a pre-registered equivalence test. Neither is
+  conservative, so the chain stopped. Kafka and Flink stopped at 22:43 (3.1 GB available, no
+  container running); Docker Desktop left running, idle. No run started, nothing discarded, the
+  32 equivalence runs untouched. Error log #31.
+- **To resume:** this needs a decision that is the architect's, not a retry. Either free about
+  1.1 GB more of host memory than tonight (closing Chrome, the NVIDIA overlay and mysqld would
+  do it), or lower the gate knowing a run needs roughly 1.8 GB on top of idle, or accept a
+  smaller Docker VM and the comparability cost of changing it, or move Stage 1 to Explorer.
+  Nothing in the pre-registered protocol chooses between those.
 
 ### Equivalence check (B-12) (2026-11-08/09): 20x NOT EQUIVALENT; 5x pre-registered
 
@@ -796,7 +825,8 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
-| 2026-11-10 | (this commit) | **Resume of the overnight chain STOPPED at its RAM gate, before any run.** With Kafka and Flink idle the host had 1.89-1.99 GB available over 2 min, against the architect's 3.5 GB gate (error log #30). Containers stopped; no run, no speed, no freeze, no tag, no gate, no Eva run. |
+| 2026-11-10 | (this commit) | **Second resume STOPPED at the same RAM gate, before any run, and the gate is shown unreachable on this host.** With applications closed and WSL shut down, Kafka and Flink idle left 2.44-2.64 GB available against the 3.5 GB gate; the desktop holds about 9 GB and Docker's VM 4.7 GB of the host's 16 GB, and a running job needs about 1.8 GB more than idle, so a start would have stopped mid-run (error log #31). Containers stopped; no run, no speed, no freeze, no tag, no gate, no Eva run. Resuming needs an architect decision, not a retry. |
+| 2026-11-10 | `fd9e1a5` | **Resume of the overnight chain STOPPED at its RAM gate, before any run.** With Kafka and Flink idle the host had 1.89-1.99 GB available over 2 min, against the architect's 3.5 GB gate (error log #30). Containers stopped; no run, no speed, no freeze, no tag, no gate, no Eva run. |
 | 2026-11-09 | `4039b09` | **Overnight chain STOPPED at step 3 on the RAM rule.** Host RAM available fell to 126-312 MB as the first 5x B-12 run (the 5x reference) started with Kafka and Flink only; stopped, job cancelled, partial run discarded with a note (error log #29). No 5x run, no speed, no freeze, no tag, no gate, no Eva run. |
 | 2026-11-09 | `fa25e67` | **B-12 second amendment, before any 5x run:** dup5, late5, stall10 at 5x, 5 repeats, plus a 5x reference, against the existing 1x runs; rule fixed: 5x equivalent on every quantity -> Eva at 5x, otherwise Eva at 20x labelled. The 20x diagnosis recorded. |
 | 2026-11-09 | `c4e8108` | **Replay producer linger scaled with the speed** (ADR-058 amended): 20 ms at 1x unchanged, 4 ms at 5x, 1 ms at 20x. Three tests fail on the old code; 1,004 non-integration tests pass. |
@@ -945,6 +975,7 @@ is not hit twice.
 | 28 | The first stall10 1x run (`u3-stall10-1x-r0`, B-12 Stage 1 at `af8c945`) failed about 22 min in: every Kafka client timed out for 45-60 s, drain probes failed with "Broker transport failure", a Flink REST call timed out | A `docker compose up -d` from a VS Code terminal at 11:26:44 (the architect's, confirmed) started Postgres, ClickHouse and MinIO beside Kafka and Flink. The full stack does not fit the 8 GB Docker VM, and the host had 0.9 GB free. No power event; keep-awake was held. Nothing was exported. | Run moved to `runs/_discarded/equivalence-attempt-3/` with a note. Docker Desktop restarted, Kafka and Flink only brought up, host RAM freed to 3.1 GB available before the restart, and the 10 stall runs redone (16:34-19:20). Not guarded in code: Stage 1 does not check which other containers are up. |
 | 29 | Host RAM available fell to 126-312 MB as the first 5x B-12 run started (Kafka and Flink only) | Docker's VM (vmmemWSL 5.8 GB) plus a running job's fresh TaskManager, on a host with about 2 GB to spare with the services idle; the stall runs earlier the same day had 3.1-3.6 GB. Not a pipeline fault. | Stopped under the overnight rule (RAM < 2 GB): runner killed, job cancelled, the partial run moved to `runs/_discarded/equivalence-attempt-4/` with a note, Kafka and Flink stopped. The chain halts at step 3; resume needs more free host memory first. |
 | 30 | Resuming the overnight chain (2026-11-10 06:20), the host had 1,892-1,994 MB available over 2 min with Kafka and Flink up and idle, below the architect's 3.5 GB start gate and the 2 GB stop rule | Docker's VM (vmmemWSL 5.4 GB, of which the three containers report 1.9 GB) beside the desktop's own use (VS Code, Chrome, Edge, svchost about 4.2 GB together). Not a pipeline fault. | Not started: Kafka and Flink stopped, Docker Desktop left idle, nothing discarded. Freeing the memory needs the architect (close applications, or cap or restart the Docker VM). |
+| 31 | With the applications closed and WSL shut down (2026-11-10 22:39), Kafka and Flink idle still left only 2,436-2,635 MB available, under the architect's 3.5 GB start gate | Structural, not transient: of the host's 16.0 GB the desktop and OS hold about 9 GB (6.9 GB is available with Docker stopped) and Docker's VM takes 4.1-4.7 GB to run containers reporting 1.9 GB. A job needs about 1.8 GB beyond idle, so starting would have breached the 2 GB stop rule mid-run. Not a pipeline fault. | Not started: Kafka and Flink stopped, Docker Desktop left idle, nothing discarded. Resuming needs an architect decision between freeing about 1.1 GB more of host memory, lowering the gate, capping the Docker VM (and accepting a changed environment between the 1x and 5x arms), or moving Stage 1 to Explorer. |
 
 ---
 
