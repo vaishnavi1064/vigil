@@ -653,6 +653,35 @@ gate failure, **RAM < 2 GB**, or anything unexpected; no questions overnight.
   smaller Docker VM and the comparability cost of changing it, or move Stage 1 to Explorer.
   Nothing in the pre-registered protocol chooses between those.
 
+### ADR-085 (2026-11-18): Eva Stage 1 moves to Explorer at 1x; accelerated replay retired for Eva
+
+Pre-registered at the architect's direction **before any 5x run was scored or analysed**, so the
+B-12 5x verdict (computed immediately after it) cannot have influenced it.
+
+- **Eva Stage 1 runs on Explorer at `speedup: 1`**, one SLURM job per run on one node, each with
+  its own single-node Kafka (KRaft) and its own Flink JobManager and TaskManager, from Apptainer
+  images converted from the images already in use: `apache/kafka:3.9.1` and
+  `vigil/flink:1.20.1-py`. Same software, converted, not reimplemented.
+- **Accelerated replay is retired for Eva.** ADR-058 keeps its other uses (laptop smoke runs, the
+  recorded crash traces) but no headline number depends on it. B-12 no longer picks Eva's speed.
+- **One partition and one node type**, named in the frozen sbatch; `run_meta` records
+  `SLURM_JOB_ID`, `SLURM_ARRAY_TASK_ID`, `SLURMD_NODENAME`, the partition and the CPU model.
+- **Blocking environment check before any Eva run:** the pilot series replayed at 1x on Explorer
+  against the laptop's own 1x runs, under the B-12 machinery unchanged. It passes only if alert
+  incidents per series are **identical** and `watermark_lag_mean_ms` is equivalent within the
+  B-12 margin. Failure means no Eva run.
+- **Pitfall P-7** in the paper: accelerated replay perturbs the pipeline-state signals a
+  completeness-aware method is about, while leaving detection-facing quantities intact. The 20x
+  failure and the 5x verdict are reported there and are not used to pick Eva's speed.
+- **Why 1x is affordable there and not here:** a run is 6,000 s of event time, so 300 s at 20x
+  and 100 min at 1x. Eva Stage 1 is 32 pipeline runs plus 2 derived: about 53 h serially, about
+  2 h of wall clock as an array with one run per node.
+- **Left open for the architect, not decided:** whether `gate60.yaml` (a laptop gate written at
+  20x) is re-run on Explorer at 1x or replaced by the environment check -- the conservative
+  reading, assumed meanwhile, is that it still applies and must be re-run at 1x; and whether the
+  last five 5x runs are finished at all, given they can no longer choose Eva's speed, though
+  P-7's verdict is the pre-registered one only if they are.
+
 ### Equivalence check (B-12) (2026-11-08/09): 20x NOT EQUIVALENT; 5x pre-registered
 
 **Result** (`results/equivalence/equivalence.{csv,json}`, protocol EXPERIMENTS.md section 6 item
@@ -982,7 +1011,8 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
-| 2026-11-18 | (this commit) | **Two more 5x runs: 11 of 16.** With the architect's apps closed the gate cleared at median 3,617 and batch 1 made `u3-stall10-5x-r2` and `u3-dup5-5x-r3`, ending between runs on a 931 MB breach. Cycle 2 stopped 76 MB under the gate (median 2,424) and the gate was not changed. Also fixes a supervisor bug that made every gate comparison an array filter, which had falsely failed a passing 3,699 reading. |
+| 2026-11-18 | (this commit) | **ADR-085 pre-registered, before any 5x run was scored:** Eva Stage 1 moves to Explorer at 1x real time under Apptainer, accelerated replay is retired for Eva, one partition and node type with node IDs in run_meta, and a blocking environment check (Explorer 1x vs laptop 1x on the pilot series: alerts identical, watermark lag within the B-12 margins). The 20x failure and the 5x result are reported as pitfall P-7 and do not pick Eva speed. |
+| 2026-11-18 | `e4db359` | **Two more 5x runs: 11 of 16.** With the architect's apps closed the gate cleared at median 3,617 and batch 1 made `u3-stall10-5x-r2` and `u3-dup5-5x-r3`, ending between runs on a 931 MB breach. Cycle 2 stopped 76 MB under the gate (median 2,424) and the gate was not changed. Also fixes a supervisor bug that made every gate comparison an array filter, which had falsely failed a passing 3,699 reading. |
 | 2026-11-18 | `48e8506` | **Resume of the last 7 5x runs stopped on the start gate; no batch run.** The cycle supervisor was recreated unchanged after the scratchpad was cleared, and refused to start: settled samples 407-694 MB, median 629, against the 2.5 GB gate. The cause is 3,387 MB of resident Chrome, Edge WebView and NVIDIA overlay, not the pipeline (error log #34). Still 9 of 16; nothing scored, Eva not started. |
 | 2026-11-11 | `5c89b9d` | **5x Stage 1 part done: 9 of 16 runs, all passing check_complete, then stopped on the start gate.** Runs were made in three batches with a VM release between them, because Docker's VM ratchets within two minutes of a job starting and the host then sits at 0.88-1.5 GB. Stopped rather than relax a derived gate a third time; the remaining lever was refused by the permission system. No scoring, no SPEED, steps 4-8 untouched (error log #33). |
 | 2026-11-10 | `9419a1f` | **Second resume STOPPED at the same RAM gate, before any run, and the gate is shown unreachable on this host.** With applications closed and WSL shut down, Kafka and Flink idle left 2.44-2.64 GB available against the 3.5 GB gate; the desktop holds about 9 GB and Docker's VM 4.7 GB of the host's 16 GB, and a running job needs about 1.8 GB more than idle, so a start would have stopped mid-run (error log #31). Containers stopped; no run, no speed, no freeze, no tag, no gate, no Eva run. Resuming needs an architect decision, not a retry. |
