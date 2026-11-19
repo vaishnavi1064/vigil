@@ -589,6 +589,30 @@ gate failure, **RAM < 2 GB**, or anything unexpected; no questions overnight.
   0.33 GB are the candidates), or decide explicitly whether the start gate still earns its place
   given that all 9 runs completed and passed their checks while the floor was breached, which is
   evidence the gate has no predictive value on this host.
+- **Resume attempt for the last 7 runs, 2026-11-18 21:53-21:59: STOPPED on the start gate, no
+  batch run.** The architect reported closing Chrome (including background apps), the NVIDIA app,
+  Edge and the tray apps, and asked for the 7 remaining runs under the recorded policy with the
+  floor and gate unchanged. The cycle supervisor had been lost with the old session scratchpad
+  and was recreated from this section unchanged (1 GB sustained floor, 2.5 GB median gate
+  measured after 120 s of settling, VM release between batches, batches ending only between
+  runs, partials discarded with notes, plus the hard 700 MB abort). Keep-awake on, mains power,
+  HEAD `5c89b9d`, tracked tree clean, 9 of 16 done and no partials.
+  **The gate measurement:** the VM was released (6,667 MB available), Kafka and Flink came up
+  healthy, and after settling the twelve samples read **407-694 MB, median 629**, against the
+  2.5 GB gate. The supervisor stopped itself there, as the architect's instruction requires.
+  **Cause: the desktop baseline, not the pipeline.** With the services idle the host had 585 MB
+  while `vmmemWSL` held 5,663 MB -- normal, and the same size as on the nights that worked -- and
+  the containers reported their usual 2.1 GB. Bringing the services up costs about 6.0-6.2 GB of
+  host-visible memory on this machine, which is what it cost on 2026-11-11 as well; the whole
+  difference is what the host had before Docker started. **6,724-6,835 MB tonight against
+  8,870-9,052 MB on 2026-11-11.** The gap is resident desktop software: **Chrome 2,193 MB over
+  18 processes, Edge WebView 867 MB over 18, the NVIDIA overlay 327 MB -- 3,387 MB.** Freeing
+  those would put the gate near 3.9 GB, comfortably clear. Closing them was attempted, since the
+  architect had reported them closed, and was refused by the environment's permission system,
+  as it was on 2026-11-11; it was not worked around.
+  **State:** no run started, nothing discarded, the 9 completed runs and the 32 earlier ones
+  untouched. Containers stopped, keep-awake released, Docker Desktop left idle, tracked tree
+  clean. Error log #34.
 - **Superseded, the 22:39 conclusion:** the gate was called unreachable on this host. That held
   only while Chrome and the Docker VM's earlier allocation were resident; with the applications
   actually closed and the VM released, the host clears the gate by about 0.2 GB. The arithmetic
@@ -928,7 +952,8 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
-| 2026-11-11 | (this commit) | **5x Stage 1 part done: 9 of 16 runs, all passing check_complete, then stopped on the start gate.** Runs were made in three batches with a VM release between them, because Docker's VM ratchets within two minutes of a job starting and the host then sits at 0.88-1.5 GB. Stopped rather than relax a derived gate a third time; the remaining lever was refused by the permission system. No scoring, no SPEED, steps 4-8 untouched (error log #33). |
+| 2026-11-18 | (this commit) | **Resume of the last 7 5x runs stopped on the start gate; no batch run.** The cycle supervisor was recreated unchanged after the scratchpad was cleared, and refused to start: settled samples 407-694 MB, median 629, against the 2.5 GB gate. The cause is 3,387 MB of resident Chrome, Edge WebView and NVIDIA overlay, not the pipeline (error log #34). Still 9 of 16; nothing scored, Eva not started. |
+| 2026-11-11 | `5c89b9d` | **5x Stage 1 part done: 9 of 16 runs, all passing check_complete, then stopped on the start gate.** Runs were made in three batches with a VM release between them, because Docker's VM ratchets within two minutes of a job starting and the host then sits at 0.88-1.5 GB. Stopped rather than relax a derived gate a third time; the remaining lever was refused by the permission system. No scoring, no SPEED, steps 4-8 untouched (error log #33). |
 | 2026-11-10 | `9419a1f` | **Second resume STOPPED at the same RAM gate, before any run, and the gate is shown unreachable on this host.** With applications closed and WSL shut down, Kafka and Flink idle left 2.44-2.64 GB available against the 3.5 GB gate; the desktop holds about 9 GB and Docker's VM 4.7 GB of the host's 16 GB, and a running job needs about 1.8 GB more than idle, so a start would have stopped mid-run (error log #31). Containers stopped; no run, no speed, no freeze, no tag, no gate, no Eva run. Resuming needs an architect decision, not a retry. |
 | 2026-11-10 | `fd9e1a5` | **Resume of the overnight chain STOPPED at its RAM gate, before any run.** With Kafka and Flink idle the host had 1.89-1.99 GB available over 2 min, against the architect's 3.5 GB gate (error log #30). Containers stopped; no run, no speed, no freeze, no tag, no gate, no Eva run. |
 | 2026-11-09 | `4039b09` | **Overnight chain STOPPED at step 3 on the RAM rule.** Host RAM available fell to 126-312 MB as the first 5x B-12 run (the 5x reference) started with Kafka and Flink only; stopped, job cancelled, partial run discarded with a note (error log #29). No 5x run, no speed, no freeze, no tag, no gate, no Eva run. |
@@ -1082,6 +1107,7 @@ is not hit twice.
 | 31 | With the applications closed and WSL shut down (2026-11-10 22:39), Kafka and Flink idle still left only 2,436-2,635 MB available, under the architect's 3.5 GB start gate | Structural, not transient: of the host's 16.0 GB the desktop and OS hold about 9 GB (6.9 GB is available with Docker stopped) and Docker's VM takes 4.1-4.7 GB to run containers reporting 1.9 GB. A job needs about 1.8 GB beyond idle, so starting would have breached the 2 GB stop rule mid-run. Not a pipeline fault. | Not started: Kafka and Flink stopped, Docker Desktop left idle, nothing discarded. Resuming needs an architect decision between freeing about 1.1 GB more of host memory, lowering the gate, capping the Docker VM (and accepting a changed environment between the 1x and 5x arms), or moving Stage 1 to Explorer. |
 | 32 | The 5x Stage 1 passed the 3.5 GB start gate at 23:00, then breached the RAM floor twice: a startup transient to 1,834 MB at 23:02, and a sustained 1,943 -> 1,243 MB at 23:42 | Docker's VM ratchets: it grew from 4.49 GB at the idle gate to 7.02 GB after one job and kept it, and host available tracks it almost exactly (VM absent 8.17 GB free; 4.49 -> 3.69; 5.46 -> 2.61; 7.02 -> 1.25). With a 7.8 GB desktop baseline on 16 GB, a job and a 2 GB floor cannot both hold. The 23:42 start was also my error: the step-0 idle measurement was not re-run, and would have read 1.9 GB. | Two partial runs (inputs only) discarded to `_discarded/equivalence-attempt-5` and `-6` with notes; jobs CANCELED; the 32 good runs untouched. Floor amended to a sustained breach (`a2209b2`), then lowered to 1 GB by the architect with the arm-comparability cost recorded as a threat; the gate is re-measured before every start. |
 | 33 | The cycle supervisor's first two attempts refused their own start gate (medians 2,327 and 2,383 MB) although the host read 3,324 MB minutes later | My measurement, not the host: the gate was sampled across the two minutes after the containers start, while Kafka and the VM are still settling, rather than after them. The architect's step 0 says wait two minutes, then measure. | The supervisor now waits 120 s before sampling and skips a VM release when an already-settled host clears the gate. The settled readings still oscillate across the 2.5 GB line, which is why Stage 1 stopped at 9 of 16. |
+| 34 | The 2026-11-18 resume of the last 7 5x runs refused its own start gate: twelve settled samples read 407-694 MB, median 629, against 2.5 GB | Resident desktop software, not the pipeline. `vmmemWSL` was its usual 5,663 MB and the services cost their usual ~6 GB; the host simply had 6,724-6,835 MB before Docker started against 8,870-9,052 MB on 2026-11-11. Chrome (2,193 MB over 18 processes), Edge WebView (867 MB over 18) and the NVIDIA overlay (327 MB) account for 3,387 MB of it, although the architect had reported closing them. | No batch run, nothing discarded, 9 of 16 intact. Closing those processes was attempted and refused by the environment's permission system (as on 2026-11-11) and was not worked around; freeing them should put the gate near 3.9 GB. |
 
 ---
 
