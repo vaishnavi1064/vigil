@@ -158,11 +158,22 @@ for _ in $(seq 1 60); do
     sleep 5
 done
 
-apptainer instance start "${flink_binds[@]}" \
-    --env FLINK_ROLE=taskmanager \
-    --env FLINK_PROPERTIES="$TM_PROPERTIES" \
-    --env KAFKA_BOOTSTRAP_INTERNAL="localhost:$KAFKA_PORT" \
-    "$SIF_DIR/flink.sif" "$TM_INSTANCE"
+# flink_cluster.fresh_taskmanager replaces the TaskManager between runs, because PyFlink's
+# Beam runner leaks direct memory in it with every cancelled job. An Apptainer instance
+# cannot be restarted from its name the way a container can -- `instance start` needs the
+# SIF, the binds and the environment again -- so the exact start line is written once here,
+# used for the first start, and named in VIGIL_FLINK_TM_START for every recycle after it.
+# It is one long line because a backslash continuation inside an expanding heredoc is eaten
+# by the heredoc rather than written to the script.
+TM_START="$WORK/start-tm.sh"
+cat > "$TM_START" <<SCRIPT
+#!/bin/bash
+set -euo pipefail
+exec apptainer instance start --bind "$CODE/flink:/opt/vigil:ro" --bind "$WORK/flink-checkpoints:/flink-checkpoints" --bind "$WORK/flink-savepoints:/flink-savepoints" --env FLINK_ROLE=taskmanager --env KAFKA_BOOTSTRAP_INTERNAL="localhost:$KAFKA_PORT" --env FLINK_PROPERTIES="$TM_PROPERTIES" "$SIF_DIR/flink.sif" "$TM_INSTANCE"
+SCRIPT
+chmod +x "$TM_START"
+
+"$TM_START"
 
 # --- the run ----------------------------------------------------------------------------------
 
@@ -173,15 +184,16 @@ conda activate "${VIGIL_BENCH_ENV:-$HOME/vigilbench}"
 
 cd "$CODE"
 
-# These three tell the runner where the cluster is. VIGIL_CONTAINER_RUNTIME is the one piece
-# of this plan that needs code that does not exist yet: vigil.pifa.flink_cluster submits jobs
-# with `docker exec` and recycles the TaskManager with `docker stop`/`docker start`, and
-# Explorer has no Docker. See docs/EXPLORER_STAGE1.md.
+# These tell the runner where the cluster is and how to reach it. vigil.pifa.flink_cluster
+# reads every one of them: the REST port because one JobManager per job cannot all be 8081,
+# and the runtime because Explorer has no Docker daemon to exec into. The apptainer arm
+# refuses to start unless all three instance variables are set rather than falling back.
 export KAFKA_BOOTSTRAP="localhost:$KAFKA_PORT"
 export FLINK_JOBMANAGER_URL="http://localhost:$FLINK_REST_PORT"
 export VIGIL_CONTAINER_RUNTIME=apptainer
 export VIGIL_FLINK_JM_INSTANCE="$JM_INSTANCE"
 export VIGIL_FLINK_TM_INSTANCE="$TM_INSTANCE"
+export VIGIL_FLINK_TM_START="$TM_START"
 
 python experiments/pifa/run_stage1.py "$RUN_CONFIG" --out "$RUNS_OUT"
 

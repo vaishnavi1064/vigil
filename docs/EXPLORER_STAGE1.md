@@ -55,26 +55,37 @@ cluster it meets on the laptop.
 on Explorer. It belongs in `hardware` beside the existing platform and CPU fields, and outside
 the condition hash, so that recording it cannot invalidate a run's resume identity.
 
-## The one real code change this needs
+## The code change this needed, and what it does not prove
 
-`vigil.pifa.flink_cluster` drives the cluster through two surfaces: the JobManager's REST API,
-which works anywhere, and **Docker**, which Explorer does not have.
+`vigil.pifa.flink_cluster` drove the cluster through two surfaces: the JobManager's REST API,
+which works anywhere, and **Docker**, which Explorer does not have. That is now a seam rather
+than a hard dependency (ADR-086), and this plan is written against the seam.
 
-- `submit_job()` runs `docker exec vigil-flink-jm flink run -d -py ...`
-- `fresh_taskmanager()` runs `docker stop -t 30` then `docker start` on the TaskManager
+- `submit_job()` asks the runtime for the argv. Docker gives
+  `docker exec vigil-flink-jm flink run -d -py ...`; Apptainer gives
+  `apptainer exec instance://$VIGIL_FLINK_JM_INSTANCE flink run -d -py ...`
+- `fresh_taskmanager()` asks the runtime for a stop and a start. Docker gives
+  `docker stop -t 30` and `docker start`; Apptainer gives `apptainer instance stop` and then
+  runs the script named by `VIGIL_FLINK_TM_START`.
 
-The second cannot be dropped. It exists because PyFlink's Beam runner leaks direct memory in
-the TaskManager with every cancelled job; measured on the pilot, the eighth consecutive job
-could not start its Python harness at all. Every run needs a new JVM.
+The recycle could not be dropped. It exists because PyFlink's Beam runner leaks direct memory
+in the TaskManager with every cancelled job; measured on the pilot, the eighth consecutive job
+could not start its Python harness at all. Every run needs a new JVM, on any machine.
 
-The draft assumes a runtime adapter selected by `VIGIL_CONTAINER_RUNTIME`, with the Apptainer
-arm being `apptainer exec instance://$VIGIL_FLINK_JM_INSTANCE flink run -d -py ...` and
-`apptainer instance stop` / `apptainer instance start` for the recycle. **It is not written.**
-It is a change to frozen-path code, so it has to land, with tests, before ADR-083's freeze, not
-after.
+An Apptainer instance cannot be restarted from its name -- `instance start` needs the SIF, the
+binds and the environment again -- so the sbatch writes that exact line to `$WORK/start-tm.sh`,
+uses it for the first start, and exports it. First start and every recycle are then the same
+command by construction rather than by agreement between two files.
 
-`FLINK_JOBMANAGER_URL` is likewise assumed: `flink_cluster` currently hard-codes
-`http://localhost:8081`, and the per-job REST port makes that wrong here.
+`FLINK_JOBMANAGER_URL` is read per call, so the per-job REST port works; with nothing set the
+module still answers `http://localhost:8081` and the laptop is unaffected.
+
+**What this does not prove.** The Apptainer arm is argv-correct and nothing more. Its tests
+assert the commands, the per-call URL and the refusal when `VIGIL_FLINK_JM_INSTANCE`,
+`VIGIL_FLINK_TM_INSTANCE` or `VIGIL_FLINK_TM_START` is unset; **none of them has run
+Apptainer**, because this machine has none. The first real exercise is the environment check
+of ADR-085 (4), which is also the first thing that would expose a wrong `%startscript`
+entrypoint or a bind that is not writable by the invoking user.
 
 ## What the architect must do by hand
 
@@ -98,19 +109,18 @@ decisions about the cluster.
    `%startscript` names, and `apptainer test flink.sif` for the connector JAR and PyFlink.
 5. **Check whether compute nodes have outbound network.** If they do not, the SIFs and the
    conda environment must be staged in advance, as ADR-078 already assumes for model files.
-6. **Decide the two things ADR-085 left open:** whether `gate60.yaml`, written as a laptop gate
-   at 20x, is re-run on Explorer at 1x or replaced by the environment check; and whether the
-   last five 5x B-12 runs are finished, which decides whether P-7's verdict is the
-   pre-registered one or a partial one.
+6. **Decide what ADR-085 still leaves open:** whether the last five 5x B-12 runs are finished,
+   which decides whether P-7's verdict is the pre-registered one or a partial one. The gate
+   question is settled -- `gate60.yaml` is kept and re-run on Explorer at 1x after the
+   environment check and before the freeze (ADR-085, amendment of 2026-11-19).
 7. **Export the run's secrets and topic names** in the submitting shell: `KAFKA_CLUSTER_ID`,
    `READINGS_TOPIC`, `SCORES_TOPIC`. The sbatch fails loudly if any is unset and none is baked
    into an image.
 
 ## What is still missing before Eva can run
 
-- the runtime adapter and the REST-port setting above, with tests;
 - node identity in `run_meta`;
-- `full.yaml` at `speedup: 1` and frozen;
+- `full.yaml` at `speedup: 1` and frozen, and `gate60.yaml` at `speedup: 1` with it;
 - the environment check of ADR-085 (4): the pilot series at 1x on Explorer against the laptop's
   own 1x runs, alerts identical and watermark lag inside the B-12 margins, with its config
   committed before it runs;
