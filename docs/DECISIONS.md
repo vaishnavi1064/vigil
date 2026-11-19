@@ -1556,5 +1556,106 @@ If it fails, ADR-083's window ablation returns to v1's components (C = 4) and to
 - **Risks.** Apptainer runs unprivileged, so Kafka and Flink must run as the user with writable binds for their data, log and checkpoint directories, and the containers cannot rely on Docker's `container_name` DNS -- addressing is by `localhost` and fixed ports inside one job's node. Explorer's compute nodes may have no outbound network, so both SIFs and every Python dependency must be staged in advance, as ADR-078's `HF_HUB_OFFLINE=1` already assumes for models. A 100-minute run needs a wall limit comfortably above it, and an array of 32 such jobs needs the partition to allow that concurrency; neither is verified yet.
 - **What this does not change.** ADR-078's transport, scoring arrays and provenance; ADR-080's "Eva once" and its infrastructure-failure redo rule; ADR-083's series, conditions, repeats, families and freeze. Stage 2 still scores on Explorer from a pushed archive.
 
+### Amendment 2026-11-19: the throughput gate is kept, and re-run on Explorer at 1x
+
+Open item (a) above is decided by the architect: **`gate60.yaml` is kept.** It is re-run on
+Explorer at `speedup: 1`, **after the environment check of (4) passes and before the freeze**,
+and it is not replaced by that check. The two answer different questions. The environment
+check asks whether Explorer at 1x is the same measuring instrument as the laptop at 1x, on a
+series we have already measured. The gate asks whether the pipeline can carry the full 60-series
+load at all without losing completeness -- ADR-080's rule, fixed before any smoke existed: every
+run has observations == sends, 0 restores, the job RUNNING at the end, and
+`export.windows_incomplete` == 0. A pass of one is not evidence for the other.
+
+Order, and why: the environment check first, because the gate's result is only interpretable
+once the instrument is known to be the same one; then the gate, because ADR-080 requires a pass
+before the full matrix; then the freeze, because a gate pass is evidence about the pipeline it
+ran, and ADR-083 requires the matrix to run at the frozen commit.
+
+What this costs. `gate60.yaml` still reads `speedup: 20` (line 97) and its header still says
+DRAFT. At 1x its two runs become 6,000 s of event time each -- about 100 min, against the 300 s
+it was drafted for -- so roughly 3.4 h serially, or about 1.7 h as two one-node jobs. Setting it
+to 1 and freezing the header remains part of the freeze step, not of this amendment: nothing in
+the config is changed here.
+
+What this does not change: ADR-080's pass rule and its batch-of-15 fallback are untouched, and
+the gate is still Stage 1 only, scored and analysed by nothing.
+
+Open item (b) is still open.
+
+---
+
+## ADR-086 - One container runtime seam in `flink_cluster`, chosen by the environment, returning argv
+
+**Status:** accepted, 2026-11-19. Implements what ADR-085 pre-registered; the Apptainer arm has
+never been executed against a real Apptainer.
+
+**Context.** `vigil.pifa.flink_cluster` drives the cluster over two surfaces. The JobManager's
+REST API works anywhere. The other is Docker, and it appears in exactly two places: `submit_job`
+runs `docker exec vigil-flink-jm flink run -d -py ...`, and `fresh_taskmanager` runs
+`docker stop -t 30` then `docker start` on the TaskManager. Explorer has no Docker daemon
+(ADR-085), so Eva cannot run until those two places stop naming it. `fresh_taskmanager` cannot
+simply be dropped on Explorer: PyFlink's Beam runner leaks direct memory in the TaskManager with
+every cancelled job, and on the pilot the eighth consecutive job could not start its Python
+harness at all. Every run needs a new JVM, wherever it runs. The REST URL is a second, smaller
+problem: it was the constant `http://localhost:8081`, and on Explorer each array task brings up
+its own JobManager on the node's shared network namespace, so that port is right for exactly one
+job in thirty-two.
+
+**Decision.**
+
+1. **One seam, `ContainerRuntime`, with three methods** -- `exec_in_jobmanager`,
+   `stop_taskmanager`, `start_taskmanager` -- and **each returns an argv list rather than running
+   it**. The decision "which machine am I on" is then separable from execution, so both arms are
+   testable with neither runtime installed, and the commands are asserted as data.
+2. **`VIGIL_CONTAINER_RUNTIME` selects the arm, defaulting to `docker`**, so every existing
+   caller and every laptop run behaves exactly as before. `DockerRuntime` reads
+   `VIGIL_FLINK_JM_CONTAINER` / `VIGIL_FLINK_TM_CONTAINER` with compose's names as defaults.
+   `ApptainerRuntime` **requires** `VIGIL_FLINK_JM_INSTANCE`, `VIGIL_FLINK_TM_INSTANCE` and
+   `VIGIL_FLINK_TM_START` and raises naming the missing variable, as CLAUDE.md requires of
+   anything configured by environment. An unrecognised value is refused, never guessed.
+3. **The Apptainer recycle runs a script the job wrote.** An instance cannot be restarted from
+   its name: `apptainer instance start` needs the SIF, the binds and the environment again, and
+   those live in the sbatch. `stage1_one_run.sbatch` now writes that exact line to
+   `$WORK/start-tm.sh`, uses it for the first start, and exports it as `VIGIL_FLINK_TM_START`, so
+   the first start and every recycle are the same command by construction.
+4. **`FLINK_JOBMANAGER_URL` is read per call**, through `configured_jobmanager_url()`, not bound
+   at import or into a default argument. A default argument is evaluated once at function
+   definition, which would have made the variable settable only before import -- a trap for both
+   the sbatch and the tests. Every REST helper takes `jobmanager_url: str | None = None` and
+   resolves it when called.
+
+**Alternatives rejected.**
+
+- **Detect the runtime by probing for a `docker` binary.** Rejected: a login node might have
+  both, and silent detection turns a misconfiguration into a wrong cluster rather than an error.
+- **A plugin registry or entry points.** Rejected: there are two runtimes and two call sites.
+  A registry would be more machinery than the problem has.
+- **Reconstruct the `apptainer instance start` line in Python** from binds and env read out of
+  the environment. Rejected: it duplicates the sbatch's knowledge in a second place that cannot
+  be tested against the first, and the two would drift.
+- **Drop the TaskManager recycle on Explorer** and give each run a fresh node instead.
+  Rejected: a run is one job on one node, so a recycle between runs within a job still has to
+  work; and the leak is in the TaskManager JVM, not the host.
+- **Submit jobs through the REST jar-upload endpoint instead of exec.** Rejected: it does not
+  accept a PyFlink entry point the way `flink run -py` does, and changing how jobs are submitted
+  before the freeze would change the thing being measured.
+- **Keep the Docker names and shell out to a wrapper script for everything.** Rejected: it moves
+  the seam out of the code and out of the tests into an untested shell file.
+
+**Consequences.**
+
+- The laptop path is unchanged by construction: with no environment set, the argv built is
+  byte-for-byte what the module built before, and the three existing `fresh_taskmanager` tests
+  pass untouched.
+- **The Apptainer arm is argv-correct and nothing more.** Eight tests assert the commands,
+  the per-call URL, and the refusal when a variable is missing; none of them has run Apptainer,
+  because this machine has none. The first real exercise of it is the ADR-085 environment check,
+  and that check is also the first thing that would expose a wrong entrypoint path or a bind
+  that is not user-writable.
+- `submit_job` lost its `container=` keyword, which no caller used, in favour of
+  `runtime=`. `fresh_taskmanager` lost `container=` the same way.
+- This lands before ADR-083's freeze, as ADR-085 requires of changes to frozen-path code.
+
 ---
 *Living log. Supersede, don't rewrite.*
