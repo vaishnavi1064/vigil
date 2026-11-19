@@ -1,0 +1,62 @@
+Bootstrap: docker
+From: flink:1.20.1-scala_2.12-java17
+
+# PyFlink on Explorer. This reproduces flink/Dockerfile step for step rather than converting
+# the locally built vigil/flink:1.20.1-py, because that image exists only in this laptop's
+# Docker daemon and no registry: converting it would mean `apptainer build
+# docker-daemon://...` on a machine that has both Docker and Apptainer, which Windows is not.
+# Building from the same upstream base with the same pins gives the same software by the same
+# recipe, and the recipe is the thing under version control (ADR-085).
+#
+# DRAFT. Never built, never run. Build on an Explorer login node, which has outbound network:
+#
+#     apptainer build flink.sif flink.def
+#
+# Keep the three pins in step with flink/Dockerfile. A PyFlink that does not match the
+# cluster surfaces as a serialization error at job submission rather than at install, which
+# is a slow way to find out.
+
+%post
+    set -eu
+    apt-get update -y
+    apt-get install -y --no-install-recommends python3 python3-pip python3-dev
+    ln -sf /usr/bin/python3 /usr/bin/python
+    rm -rf /var/lib/apt/lists/*
+
+    # Pinned to the cluster's own version, as in flink/Dockerfile.
+    pip3 install --no-cache-dir --break-system-packages apache-flink==1.20.1
+
+    # The SQL connector fat JAR bundles the Kafka client, so there is no separate client JAR
+    # to keep in step.
+    FLINK_KAFKA_CONNECTOR=3.3.0-1.20
+    curl -fsSL -o /opt/flink/lib/flink-sql-connector-kafka.jar \
+        "https://repo1.maven.org/maven2/org/apache/flink/flink-sql-connector-kafka/${FLINK_KAFKA_CONNECTOR}/flink-sql-connector-kafka-${FLINK_KAFKA_CONNECTOR}.jar"
+
+    # Mount points for the job file and the state directories. Apptainer runs as the invoking
+    # user, so there is no chown here and no USER switch: the binds must be writable by that
+    # user on the host side instead.
+    mkdir -p /opt/vigil /flink-checkpoints /flink-savepoints
+
+%startscript
+    # One image serves both roles; the sbatch sets FLINK_ROLE per instance. The upstream
+    # entrypoint reads FLINK_PROPERTIES, which is how docker-compose.yml configures it too.
+    exec /docker-entrypoint.sh "${FLINK_ROLE:-jobmanager}"
+
+%test
+    set -eu
+    test -f /opt/flink/lib/flink-sql-connector-kafka.jar
+    python3 -c "import pyflink; print(pyflink.__file__)"
+
+%labels
+    Project vigil-pifa
+    Role flink-jobmanager-and-taskmanager
+    UpstreamImage flink:1.20.1-scala_2.12-java17
+    PyFlink 1.20.1
+    KafkaConnector 3.3.0-1.20
+    ADR ADR-085
+
+%help
+    Flink 1.20.1 with PyFlink, matching flink/Dockerfile. Started twice per run as two
+    Apptainer instances, FLINK_ROLE=jobmanager and FLINK_ROLE=taskmanager, by
+    experiments/pifa/slurm/stage1_one_run.sbatch. Instances share the node's network
+    namespace, so jobmanager.rpc.address is localhost rather than a compose service name.

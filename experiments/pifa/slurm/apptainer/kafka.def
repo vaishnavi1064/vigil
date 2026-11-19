@@ -1,0 +1,41 @@
+Bootstrap: docker
+From: apache/kafka:3.9.1
+
+# The same broker image docker-compose.yml runs, converted rather than reimplemented
+# (ADR-085). One node, KRaft, broker and controller in one process: the Eva runs are about
+# what the pipeline does to a stream, not about cluster topology, and a second broker would
+# change the thing being measured.
+#
+# DRAFT. This file has never been built or run. Build it on an Explorer login node, which has
+# outbound network; compute nodes may not:
+#
+#     apptainer build kafka.sif kafka.def
+#
+# The broker is configured entirely through environment variables, exactly as the compose
+# service is, so the sbatch passes them with --env-file and nothing is baked in here. The one
+# value that must not be baked in is CLUSTER_ID, which comes from .env on the laptop and is
+# per-cluster, not per-image.
+
+%startscript
+    # `apptainer instance start` runs this, not the image's Docker ENTRYPOINT, so the
+    # entrypoint is named explicitly. Verify the path once against the built image with
+    # `apptainer inspect --runscript kafka.sif`; it is /etc/kafka/docker/run in apache/kafka
+    # 3.9.x, and a wrong path here fails the instance immediately rather than silently.
+    exec /etc/kafka/docker/run
+
+%test
+    # A built image should at least carry the broker's own scripts.
+    test -x /etc/kafka/docker/run
+
+%labels
+    Project vigil-pifa
+    Role kafka-broker
+    UpstreamImage apache/kafka:3.9.1
+    ADR ADR-085
+
+%help
+    Single-node KRaft broker for one Eva Stage-1 run. Started as an Apptainer instance by
+    experiments/pifa/slurm/stage1_one_run.sbatch, which supplies every KAFKA_* setting and
+    binds a writable log directory over /var/lib/kafka/data. Apptainer instances share the
+    node's network namespace, so the broker listens on the node's own ports and is reached as
+    localhost:$KAFKA_PORT; there is no container DNS and no `kafka` hostname on Explorer.

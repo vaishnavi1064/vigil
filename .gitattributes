@@ -3,3 +3,4 @@
 # stops at the first CR.
 *.sh text eol=lf
 *.sbatch text eol=lf
+*.def text eol=lf

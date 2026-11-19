@@ -682,6 +682,47 @@ B-12 5x verdict (computed immediately after it) cannot have influenced it.
   last five 5x runs are finished at all, given they can no longer choose Eva's speed, though
   P-7's verdict is the pre-registered one only if they are.
 
+### Explorer Stage 1 plan drafted (2026-11-18): one 1x run on one node, nothing executed
+
+`docs/EXPLORER_STAGE1.md` with `experiments/pifa/slurm/apptainer/{kafka,flink}.def` and
+`experiments/pifa/slurm/stage1_one_run.sbatch`. **Nothing was executed, pushed or ssh'd.** The
+sbatch parses (`bash -n`) and `*.def` is pinned to LF in `.gitattributes` for the same reason
+`*.sh` and `*.sbatch` are (ADR-078: `git archive` applies the checkout's conversion and bash
+stops at the first CR).
+
+- **Shape:** one broker and one Flink pair per job, not shared, because a run's measured timing
+  is the result and a shared cluster would make it depend on what else was running.
+- **Images:** Kafka converted straight from `apache/kafka:3.9.1`; Flink rebuilt from
+  `flink:1.20.1-scala_2.12-java17` with the same pins as `flink/Dockerfile` (PyFlink 1.20.1,
+  connector 3.3.0-1.20), because `vigil/flink:1.20.1-py` exists only in this laptop's Docker
+  daemon and converting it would need a host with both Docker and Apptainer.
+- **Layout:** SIFs in `/scratch/$USER/vigil-pifa/sif/`, built once on a login node; per-run
+  Kafka and RocksDB state on node-local `$TMPDIR` so a shared filesystem is not inside the
+  measurement; output to `/scratch/$USER/vigil-pifa/runs/full/`, which ADR-078's `pull` already
+  reads. Ports are the node's own (Apptainer shares its network namespace), derived from the job
+  id, with `--exclusive` so a co-tenant cannot change a run's timing. Addressing is `localhost`
+  throughout; every other Kafka and Flink setting is copied from `docker-compose.yml`.
+- **Node identity, specified not implemented:** `run_meta`'s `hardware` block gains
+  `slurm_job_id`, `slurm_array_task_id`, `node`, `partition` and `cpu_model`, outside the
+  condition hash so recording it cannot invalidate a run's resume identity.
+- **The one real code change this needs.** `vigil.pifa.flink_cluster` drives the cluster partly
+  through **Docker**, which Explorer does not have: `submit_job()` is `docker exec ... flink run`
+  and `fresh_taskmanager()` is `docker stop`/`docker start`. The second cannot be dropped -- it
+  exists because PyFlink's Beam runner leaks direct memory per cancelled job, and on the pilot
+  the eighth consecutive job could not start its Python harness at all. The draft assumes a
+  runtime adapter on `VIGIL_CONTAINER_RUNTIME` (`apptainer exec instance://...`,
+  `apptainer instance stop`/`start`) plus a settable `FLINK_JOBMANAGER_URL` in place of the
+  hard-coded `http://localhost:8081`. **Neither is written.** Both are frozen-path code, so they
+  must land with tests before ADR-083's freeze.
+- **What the architect must do by hand** (none of it possible from here): confirm the partition
+  and that a 100-minute run fits its wall limit and that 32 jobs may run at once, and put its
+  real name in the sbatch; confirm node-local `$TMPDIR` is per-job and large enough; confirm or
+  constrain a uniform node type; build both SIFs on a login node and verify the broker's
+  entrypoint path with `apptainer inspect --runscript`; check whether compute nodes have
+  outbound network, since both builds pull from the internet; export `KAFKA_CLUSTER_ID`,
+  `READINGS_TOPIC` and `SCORES_TOPIC` when submitting; and settle ADR-085's two open items
+  (gate60 at 1x on Explorer or replaced, and whether the last five 5x runs are finished).
+
 ### The 5x B-12 verdict is NOT computed yet (2026-11-18), and why
 
 The architect's overnight chain put the 5x verdict after ADR-085, conditional on all 16 5x runs
