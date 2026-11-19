@@ -682,6 +682,32 @@ B-12 5x verdict (computed immediately after it) cannot have influenced it.
   last five 5x runs are finished at all, given they can no longer choose Eva's speed, though
   P-7's verdict is the pre-registered one only if they are.
 
+### The 5x B-12 verdict is NOT computed yet (2026-11-18), and why
+
+The architect's overnight chain put the 5x verdict after ADR-085, conditional on all 16 5x runs
+being done. **They are not: 11 of 16** -- dup5 has 4 repeats, late5 3, stall10 3, against the
+**5 per condition the protocol fixes** (EXPERIMENTS.md section 6 item 4, second amendment).
+Under the standing instruction to take the most conservative pre-registered option, nothing was
+scored, calibrated or compared, for two reasons:
+
+- A verdict from 3 or 4 repeats is **not the pre-registered verdict**. The margins come from the
+  1x arm's between-repeat spread and the test is TOST at alpha 0.05; running it against a short
+  arm would produce a number that looks like the registered result and is not one.
+- It would be **outcome-dependent stopping**. The open question is whether the last five runs are
+  made at all (ADR-085 leaves it to the architect). Computing the partial verdict first would
+  mean that decision is taken with the partial result already visible, which is the bias
+  pre-registration exists to prevent.
+
+**To compute it** once `u3-dup5-5x-r4`, `u3-late5-5x-r3`, `u3-late5-5x-r4`, `u3-stall10-5x-r3`
+and `u3-stall10-5x-r4` exist, locally and with no Kafka or Flink needed:
+
+    python experiments/pifa/run_matrix.py score     experiments/pifa/configs/equivalence.yaml
+    python experiments/pifa/run_matrix.py calibrate experiments/pifa/configs/equivalence.yaml
+    python experiments/pifa/equivalence_check.py    experiments/pifa/configs/equivalence.yaml
+
+Thresholds for both speeds come from the clean **1x** reference, as they did for 20x, so the 5x
+arm cannot move its own calibration.
+
 ### Equivalence check (B-12) (2026-11-08/09): 20x NOT EQUIVALENT; 5x pre-registered
 
 **Result** (`results/equivalence/equivalence.{csv,json}`, protocol EXPERIMENTS.md section 6 item
