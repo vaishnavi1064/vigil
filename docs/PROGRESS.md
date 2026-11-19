@@ -653,6 +653,93 @@ gate failure, **RAM < 2 GB**, or anything unexpected; no questions overnight.
   smaller Docker VM and the comparability cost of changing it, or move Stage 1 to Explorer.
   Nothing in the pre-registered protocol chooses between those.
 
+### 2026-11-19: the repo's drive was ejected mid-session; the 5x gate failed at 839 MB; the runtime adapter landed
+
+**The drive.** The working directory `F:\projects\newp` disappeared mid-session and the shell
+was recovered to `C:\Users\chaug`. `F:` is an external Samsung PSSD T7 Shield on USB, not a
+partition of the internal NVMe, and at **10:43:02** the System log records five Kernel-PnP id
+225 events: an eject of `USB\VID_04E8&PID_61FB` was requested and five processes vetoed it,
+among them this session's `claude.exe` and the MCP servers' `node.exe`. The device went anyway.
+Nothing was in flight -- the last commit was the previous night's `e88e31b`, and Docker, the VM
+and keep-awake were already released -- so the chain was not interrupted, it had not started.
+Work stopped there and the reason was written to the scratchpad, because PROGRESS.md itself was
+on the missing volume.
+
+**On return, the data is intact and the filesystem is not.** `git fsck --full` is clean (one
+dangling blob and one dangling commit, both normal), HEAD `e88e31b`, tracked tree clean, all ten
+5x condition `run_meta.json` and the 5x reference parse, no zero-length tracked files. The
+11-of-16 count reconciles exactly: 10 condition runs plus `reference-6e4223045f-r0`, the 5x clean
+reference. But the volume reports `OperationalStatus: Full Repair Needed` and `fsutil dirty
+query F:` says dirty, while the SSD itself reports healthy -- exFAT metadata damage from the
+removal, which a journalling filesystem would likely have survived. **No `chkdsk` was run**;
+that is the architect's call and belongs after a copy exists, since an exFAT repair can orphan
+directories into `FOUND.000`.
+
+**Backups now exist, which they did not before.** Under "no push, ever" this one removable drive
+held the only copy. Before writing anything to it: `D:\vigil-backup\newp-pifa-20261119-1143.bundle`,
+5.4 MB, `git bundle --all`, verified complete; and `D:\vigil-backup\runs\`, 1,345 files in 183
+directories, 347 MB, zero failures. The run outputs needed copying separately because
+`experiments/pifa/runs/` is gitignored, so the bundle does not cover them.
+
+**The 5x gate failed, and not narrowly (step 1 of the architect's chain).** Policy unchanged: 1 GB
+sustained floor, 2.5 GB median start gate after 120 s of settling.
+
+```
+11:48:36  VM released, 6,353 MB available        (2026-11-18: 8,984)
+11:48:59  kafka=healthy jm=healthy
+11:53:00  gate median=839  min=149  max=1,011
+          samples 149,202,1011,931,905,870,829,600,766,839,803,858
+          STOP: 839 < 2,500
+```
+
+1,661 MB short, against 76 MB short the night before, and **below the 1,024 MB run-time floor
+with the pipeline merely idle**. The cause is upstream of the gate: the released baseline was
+6,353 MB against 8,984 MB. Chrome (10 processes, 635 MB), Edge WebView (6, 366 MB) and NVIDIA
+(4, 193 MB) had restarted themselves after the architect closed them, and Windows Update's
+TiWorker held a further 844 MB. The gate was not changed and no batch was started. **Still 11 of
+16; the 5x B-12 verdict is still not computed**, for the reason recorded above: the protocol
+fixes 5 repeats per condition and dup5/late5/stall10 stand at 4/3/3.
+
+**ADR-085 amended, and ADR-086 added (steps 3 and 4).** The amendment of 2026-11-19 settles open
+item (a): `gate60.yaml` is **kept** and re-run on Explorer at 1x after the environment check
+passes and before the freeze, because the two answer different questions -- the check asks
+whether Explorer at 1x is the same instrument as the laptop at 1x, the gate asks whether the
+pipeline carries the full 60-series load without losing completeness. At 1x the gate's two runs
+become about 100 min each rather than 300 s, so roughly 3.4 h serially or 1.7 h as two one-node
+jobs. `gate60.yaml` is unchanged and still reads `speedup: 20`; setting it belongs to the freeze
+step. Open item (b), whether the last five 5x runs are made, is still open.
+
+ADR-086 records the one code change ADR-085 required: `flink_cluster` now has a single
+`ContainerRuntime` seam with three methods that **return argv rather than running it**, chosen by
+`VIGIL_CONTAINER_RUNTIME` and defaulting to `docker`, so the laptop path is unchanged by
+construction. The Apptainer arm requires `VIGIL_FLINK_JM_INSTANCE`, `VIGIL_FLINK_TM_INSTANCE`
+and `VIGIL_FLINK_TM_START` and refuses to start without them. `FLINK_JOBMANAGER_URL` is read per
+call rather than bound into a default argument, which would have made it settable only before
+import. The TaskManager recycle survives the move because it must: PyFlink's Beam runner leaks
+direct memory per cancelled job, and on the pilot the eighth consecutive job could not start its
+Python harness. `stage1_one_run.sbatch` now writes the instance's exact start line to
+`$WORK/start-tm.sh`, uses it for the first start and exports it, so first start and recycle are
+the same command by construction.
+
+**What the adapter does not prove.** The Apptainer arm is argv-correct and nothing more. Its
+eight tests assert the commands, the per-call URL and the refusal on a missing variable;
+**none has run Apptainer**, because this machine has none. The first real exercise is ADR-085's
+environment check, which is also the first thing that would expose a wrong `%startscript`
+entrypoint or a bind that is not writable by the invoking user.
+
+**The full test suite did not complete, and is not claimed green.** Two attempts. The first, with
+Kafka and Flink up but no storage services, timed out in `test_lake.py`, where the Iceberg SQL
+catalog waits on a Postgres that was not running -- an integration test with nothing to connect
+to. The second, with Postgres, ClickHouse and MinIO brought up alongside (permitted: no Stage 1
+was running, and the architect's standing instruction is to run the suite with the full stack and
+stop those services after), reached 21 per cent with **242 tests passed and zero failures**, and
+was then killed by the harness because the host was critically low on memory -- the same ceiling
+that failed the start gate this morning, now with the full stack resident. The storage services
+were stopped afterwards as instructed, leaving Kafka and Flink only. What is green is narrower
+and is stated as such: `test_pifa_flink_cluster.py` 11 passed, `ruff check` and `ruff format
+--check` clean on both changed files. The suite is unfinished business for a host that can hold
+it.
+
 ### ADR-085 (2026-11-18): Eva Stage 1 moves to Explorer at 1x; accelerated replay retired for Eva
 
 Pre-registered at the architect's direction **before any 5x run was scored or analysed**, so the
@@ -1078,6 +1165,9 @@ Phases are from `BUILD.md` section 7; stories from `docs/USER_STORIES.md`.
 
 | When | Commit | What |
 |---|---|---|
+| 2026-11-19 | (this commit) | **The runtime seam Eva needs, plus ADR-085's gate decision.** ADR-086: `flink_cluster` picks a `ContainerRuntime` from `VIGIL_CONTAINER_RUNTIME`, defaulting to docker so the laptop is unchanged, and the arms return argv rather than running it so both are testable with neither runtime installed. `FLINK_JOBMANAGER_URL` is read per call. ADR-085 amended: `gate60.yaml` is kept and re-run on Explorer at 1x after the environment check, before the freeze. The Apptainer arm has never run Apptainer. The full suite did not complete: 242 passed, 0 failures, then killed on host memory; not claimed green. |
+| 2026-11-19 | (this commit) | **The 5x gate failed at median 839 MB (min 149, max 1,011) and no batch ran; still 11 of 16.** 1,661 MB short, and below the 1,024 MB run-time floor with the pipeline idle. The released baseline was 6,353 MB against 8,984 the night before: Chrome, Edge WebView and NVIDIA had restarted themselves and Windows Update's TiWorker held 844 MB. Gate and floor unchanged, nothing scored. |
+| 2026-11-19 | (this commit) | **The repo's external SSD was ejected mid-session (10:43:02) and the chain stopped before step 1.** Data intact on return (`git fsck` clean, 11 of 16 reconciled), but the exFAT volume reports Full Repair Needed and dirty; no `chkdsk` run. First backups now exist off that drive: a verified `git bundle --all` and the 347 MB of gitignored run outputs, both under `D:\vigil-backup\`. |
 | 2026-11-18 | (this commit) | **ADR-085 pre-registered, before any 5x run was scored:** Eva Stage 1 moves to Explorer at 1x real time under Apptainer, accelerated replay is retired for Eva, one partition and node type with node IDs in run_meta, and a blocking environment check (Explorer 1x vs laptop 1x on the pilot series: alerts identical, watermark lag within the B-12 margins). The 20x failure and the 5x result are reported as pitfall P-7 and do not pick Eva speed. |
 | 2026-11-18 | `e4db359` | **Two more 5x runs: 11 of 16.** With the architect's apps closed the gate cleared at median 3,617 and batch 1 made `u3-stall10-5x-r2` and `u3-dup5-5x-r3`, ending between runs on a 931 MB breach. Cycle 2 stopped 76 MB under the gate (median 2,424) and the gate was not changed. Also fixes a supervisor bug that made every gate comparison an array filter, which had falsely failed a passing 3,699 reading. |
 | 2026-11-18 | `48e8506` | **Resume of the last 7 5x runs stopped on the start gate; no batch run.** The cycle supervisor was recreated unchanged after the scratchpad was cleared, and refused to start: settled samples 407-694 MB, median 629, against the 2.5 GB gate. The cause is 3,387 MB of resident Chrome, Edge WebView and NVIDIA overlay, not the pipeline (error log #34). Still 9 of 16; nothing scored, Eva not started. |
@@ -1237,6 +1327,8 @@ is not hit twice.
 | 33 | The cycle supervisor's first two attempts refused their own start gate (medians 2,327 and 2,383 MB) although the host read 3,324 MB minutes later | My measurement, not the host: the gate was sampled across the two minutes after the containers start, while Kafka and the VM are still settling, rather than after them. The architect's step 0 says wait two minutes, then measure. | The supervisor now waits 120 s before sampling and skips a VM release when an already-settled host clears the gate. The settled readings still oscillate across the 2.5 GB line, which is why Stage 1 stopped at 9 of 16. |
 | 34 | The 2026-11-18 resume of the last 7 5x runs refused its own start gate: twelve settled samples read 407-694 MB, median 629, against 2.5 GB | Resident desktop software, not the pipeline. `vmmemWSL` was its usual 5,663 MB and the services cost their usual ~6 GB; the host simply had 6,724-6,835 MB before Docker started against 8,870-9,052 MB on 2026-11-11. Chrome (2,193 MB over 18 processes), Edge WebView (867 MB over 18) and the NVIDIA overlay (327 MB) account for 3,387 MB of it, although the architect had reported closing them. | No batch run, nothing discarded, 9 of 16 intact. Closing those processes was attempted and refused by the environment's permission system (as on 2026-11-11) and was not worked around; freeing them should put the gate near 3.9 GB. |
 | 35 | The cycle supervisor failed every start gate regardless of its value, including a passing 3,699 MB on 2026-11-18 | `MeasureGate` and `StartServices` logged through a helper that writes to the output stream, so each returned an array of the log line and the value; `$median -lt 2500` then filtered the array instead of comparing a number, which is always truthy. Implementer bug, not the host. | Fixed: the functions return the value and the caller logs. Verified both ways (3,699 passes, 2,370 fails) before reuse. The supervisor had never started a batch, so the three batches of 2026-11-10/11 were hand-driven; earlier stops were genuinely below the gate, and the only cost was about ten minutes and one needless VM release. |
+| 36 | The working directory `F:\projects\newp` vanished mid-session and every path under it stopped resolving | Not a filesystem fault at first: `F:` is an external Samsung T7 Shield on USB, and at 10:43:02 five Kernel-PnP id 225 events show an eject of `USB\VID_04E8&PID_61FB` requested and vetoed by five processes, including this session's own `claude.exe`. The device left anyway. The volume came back dirty and reporting `Full Repair Needed`, which exFAT does after an unclean removal where a journalling filesystem usually would not. | Work stopped; the reason was written to the scratchpad because PROGRESS.md was on the missing volume. On return `git fsck --full` was clean and the 11-of-16 count reconciled exactly. No `chkdsk`: that is the architect's call and belongs after a copy. The copy now exists off the drive (`git bundle --all`, and the gitignored run outputs), which under "no push, ever" it never did before. |
+| 37 | The cycle supervisor died in under a second on a cold start, before taking a single measurement | Implementer bug. `docker ps` writes to stderr when the daemon is down, and under `$ErrorActionPreference = 'Stop'` PowerShell turns native stderr into a terminating error. The supervisor had only ever been started with Docker already up, so the cold path had never run. | Every native `docker` and `wsl` call now goes through a helper that restores `Continue` for the call and checks the exit code. Re-run immediately; nothing was lost, since it failed before sampling. The floor, the gate and the hard floor are untouched. |
 
 ---
 
